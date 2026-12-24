@@ -14,16 +14,9 @@ A csomag a fordító gép próbakulcsával van aláírva. Más gépen fordított
 
 iOS 26 vagy újabb kell hozzá, mert a felület a Liquid Glass elemeire épül.
 
-**Telepítés kész fájlból:** töltsd le a [TransTrack.ipa](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.ipa) fájlt a gépedre, és telepítsd a [Sideloadlyval](https://sideloadly.io) vagy az [AltStore-ral](https://altstore.io). A fájl aláíratlan, ezért ezek a programok a te Apple-fiókoddal írják alá. Ha a telefon kéri, kapcsold be rajta a Fejlesztői módot (Beállítások, Adatvédelem és biztonság).
+**Telepítés és fordítás:** a kész [TransTrack.ipa](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.ipa) fájlból Windowsról vagy Macről, illetve Xcode-dal Macről. A lépések: [Telepítés iPhone-ra](../docs/iphone-telepites.md).
 
-**Fordítás Macen:**
-
-1. Telepítsd az Xcode 26-ot vagy újabbat és a [Rustot](https://rustup.rs).
-2. Nyisd meg az `ios/TransTrack.xcodeproj` fájlt.
-3. A saját iPhone-odhoz: a TransTrack target **Signing & Capabilities** lapján válaszd ki az Apple-fiókodat (Team). Ha az azonosító foglalt, írd át.
-4. Válaszd ki a telefont vagy egy szimulátort, és nyomd meg a Futtatás gombot.
-
-Ingyenes Apple-fiókkal a telepített app mindkét módon 7 napig működik, utána meg kell újítani vagy újra kell telepíteni. App Store-hoz vagy TestFlighthoz fizetős fejlesztői fiók kell.
+Ingyenes Apple-fiókkal a telepített app 7 napig működik, utána újra kell telepíteni. App Store-hoz vagy TestFlighthoz fizetős fejlesztői fiók kell.
 
 ## Fordítás a felhőben
 

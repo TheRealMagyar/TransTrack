@@ -43,7 +43,7 @@ Másik port, elérés telefonról ugyanazon a wifin: [beállítások](docs/fejle
 
 ## Telefonon
 
-Az Android- és az iOS-app önállóan működik, nem kell hozzá futó szerver. Angolul is tud, és internet nélkül a mentett adatokat mutatja. Androidra [innen töltheted le](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.apk), iPhone-ra [itt a fájl](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.ipa), amelyet a saját Apple-fiókoddal kell aláírnod. A telepítés és a fordítás lépései: [transtrack-mobile/README.md](transtrack-mobile/README.md).
+Az Android- és az iOS-app önállóan működik, nem kell hozzá futó szerver. Angolul is tud, és internet nélkül a mentett adatokat mutatja. Androidra [innen töltheted le](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.apk), iPhone-ra [itt a fájl](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.ipa), amelyet a saját Apple-fiókoddal kell aláírnod: [iPhone-telepítés lépésről lépésre](docs/iphone-telepites.md). A fordítás és a részletek: [transtrack-mobile/README.md](transtrack-mobile/README.md).
 
 ![Az Android-app: térkép, járműlista, adatlap, fókusz és 3D](docs/kepek/android-1.jpg)
 
@@ -58,6 +58,7 @@ Az Android- és az iOS-app önállóan működik, nem kell hozzá futó szerver.
 ## Dokumentáció
 
 - [Használat](docs/hasznalat.md): mit jelentenek a színek és a számok, mire figyelj
+- [Telepítés iPhone-ra](docs/iphone-telepites.md): kész fájlból vagy Xcode-dal
 - [API](docs/api.md): minden végpont és mező, ha számolni szeretnél az adatokból
 - [Hogyan működik](docs/felepites.md): az adat útja a forrástól a képernyőig
 - [Adatforrás](docs/adatforras.md): honnan jön az adat, mennyire friss, mik a korlátai
