@@ -4,7 +4,7 @@
 
 ## Android
 
-**Telepítés:** másold a `TransTrack.apk` fájlt a telefonra, nyisd meg, és engedélyezd az ismeretlen forrásból telepítést. Android 8 vagy újabb, 64 bites telefon kell.
+**Telepítés:** a telefonon töltsd le a [TransTrack.apk](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.apk) fájlt, nyisd meg, és engedélyezd az ismeretlen forrásból telepítést. Android 8 vagy újabb, 64 bites telefon kell.
 
 **Fordítás:** [Rust](https://rustup.rs) és az Android SDK (benne az NDK 28.2.13676358) kell hozzá, Macen vagy Linuxon. Az `android` mappában: `./gradlew assembleRelease`. Vagy nyisd meg a mappát Android Studióban.
 

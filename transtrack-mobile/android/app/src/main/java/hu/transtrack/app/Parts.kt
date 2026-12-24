@@ -89,8 +89,8 @@ private val dark @Composable get() = androidx.compose.foundation.isSystemInDarkT
     Text(text, color = soft, textAlign = TextAlign.Center); retry?.let { FilledTonalButton(it) { Text(say("Újra")) } }
 }
 
-/** Asks the page for something now, and again every few seconds while it is on screen. A failed refresh keeps what is already there. */
-@Composable fun Live(app: AppState, command: String, args: JSONObject = JSONObject(), lead: Boolean = false, every: Long = 5, content: @Composable (JSONObject) -> Unit) {
+/** Asks the page for something now, and again every few seconds while it is on screen. A failed refresh keeps what is already there. With a [title] it is a whole screen, which has its heading before the first answer too. */
+@Composable fun Live(app: AppState, command: String, args: JSONObject = JSONObject(), lead: Boolean = false, every: Long = 5, title: String? = null, content: @Composable (JSONObject) -> Unit) {
     var value by remember { mutableStateOf<JSONObject?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -99,10 +99,11 @@ private val dark @Composable get() = androidx.compose.foundation.isSystemInDarkT
         while (true) {
             try {
                 value = app.page.ask(command, JSONObject(args.toString()).put("fresh", fresh)); fresh = false
-            } catch (e: CancellationException) { throw e } catch (e: Exception) { if (value == null) { problem = e.message; return@LaunchedEffect } }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { if (value == null) problem = e.message }
             delay(every * 1000)
         }
     }
     val now = value; val wrong = problem
-    if (now != null) content(now) else if (wrong != null) Empty(wrong) { problem = null; attempt++ } else Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() }
+    val waiting = @Composable { if (wrong != null) Empty(wrong) { problem = null; attempt++ } else Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() } }
+    if (now != null) content(now) else if (title != null) Page(title) { item { waiting() } } else waiting()
 }

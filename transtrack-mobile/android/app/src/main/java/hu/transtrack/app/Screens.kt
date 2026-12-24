@@ -40,14 +40,14 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-@Composable private fun Page(title: String, action: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) = LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 20.dp, bottom = 24.dp)) {
+@Composable fun Page(title: String, action: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) = LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 20.dp, bottom = 24.dp)) {
     item { Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) { Text(title, Modifier.weight(1f), style = type.headlineLarge, fontWeight = FontWeight.Bold); action() } }
     content()
 }
 private fun LazyListScope.title(text: String) = item { Text(text, Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 8.dp), color = colors.primary, style = type.titleMedium, fontWeight = FontWeight.Bold) }
 @Composable private fun Box(content: @Composable ColumnScope.() -> Unit) = Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp), MaterialTheme.shapes.large, colors.surfaceContainer) { Column(Modifier.padding(vertical = 6.dp), content = content) }
 
-@Composable fun AlertsScreen(app: AppState) = Live(app, "alerts", every = 60) { all ->
+@Composable fun AlertsScreen(app: AppState) = Live(app, "alerts", every = 60, title = say("Zavarok")) { all ->
     Page(say("Zavarok")) {
         for (g in all.list("groups")) {
             title("${g.s("title")} (${g.list("items").size})")
@@ -69,11 +69,11 @@ private fun LazyListScope.title(text: String) = item { Text(text, Modifier.paddi
     DropdownMenu(open, { open = false }) { for ((lang, name) in Words.names) DropdownMenuItem({ Text(name, fontWeight = if (lang == Words.lang) FontWeight.Bold else null) }, { open = false; app.speak(lang) }) }
 }
 
-@Composable fun StatsScreen(app: AppState) = Live(app, "stats", every = 10) { s ->
+@Composable fun StatsScreen(app: AppState) = Live(app, "stats", every = 10, title = say("Az ország most")) { s ->
     Page(say("Az ország most"), { Languages(app) }) {
         item {
             Row(Modifier.padding(horizontal = 18.dp)) {
-                for ((value, name) in listOf(s.s("total") to say("jármű úton"), "${s.optInt("share")}%" to say("5 percen belül pontos"))) Column(Modifier.weight(1f)) { Text(value, style = type.displaySmall, fontWeight = FontWeight.ExtraBold); Small(name) }
+                for ((value, name) in listOf(s.s("total") to say("jármű úton"), (if (s.s("total") == "0") "–" else "${s.optInt("share")}%") to say("5 percen belül pontos"))) Column(Modifier.weight(1f)) { Text(value, style = type.displaySmall, fontWeight = FontWeight.ExtraBold); Small(name) }
             }
         }
         title(say("Járműtípusok"))
