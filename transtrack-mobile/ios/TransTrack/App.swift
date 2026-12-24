@@ -77,7 +77,7 @@ enum Sheet: Hashable { case list, trip(id: String, day: String, vehicle: String)
         do {
             for try await u in CLLocationUpdate.liveUpdates() {
                 if u.authorizationDenied || u.authorizationDeniedGlobally {
-                    problem = "A helyed meghatározásához engedélyezd a helyadatokat: Beállítások, Alkalmazások, TransTrack."
+                    problem = say("A helyed meghatározásához engedélyezd a helyadatokat: Beállítások, Alkalmazások, TransTrack.")
                     return nil
                 }
                 if let l = u.location {
@@ -87,7 +87,7 @@ enum Sheet: Hashable { case list, trip(id: String, day: String, vehicle: String)
                 if Date.now > end { break }
             }
         } catch {}
-        problem = "Nem sikerült meghatározni a helyedet."
+        problem = say("Nem sikerült meghatározni a helyedet.")
         return nil
     }
 }
@@ -97,7 +97,7 @@ extension AppState {
     /// Opens a screen by itself, so that a build machine can take its picture.
     func demo(_ name: String) async {
         guard !name.isEmpty else { return }
-        for _ in 0..<60 where !page.status.text.contains("élőben") { try? await Task.sleep(for: .seconds(1)) }
+        for _ in 0..<60 where !page.status.live { try? await Task.sleep(for: .seconds(1)) }
         switch name {
         case "list": show(.list)
         case "plan": screen = .plan
@@ -124,10 +124,10 @@ struct RootView: View {
     var body: some View {
         @Bindable var app = app
         TabView(selection: $app.screen) {
-            Tab("Térkép", systemImage: "map.fill", value: .map) { MapScreen() }
-            Tab("Útvonal", systemImage: "arrow.triangle.turn.up.right.diamond.fill", value: .plan) { PlanScreen() }
-            Tab("Zavarok", systemImage: "exclamationmark.triangle.fill", value: .alerts) { AlertsScreen() }
-            Tab("Adatok", systemImage: "chart.bar.fill", value: .stats) { StatsScreen() }
+            Tab(say("Térkép"), systemImage: "map.fill", value: .map) { MapScreen() }
+            Tab(say("Útvonal"), systemImage: "arrow.triangle.turn.up.right.diamond.fill", value: .plan) { PlanScreen() }
+            Tab(say("Zavarok"), systemImage: "exclamationmark.triangle.fill", value: .alerts) { AlertsScreen() }
+            Tab(say("Adatok"), systemImage: "chart.bar.fill", value: .stats) { StatsScreen() }
             Tab(value: .search, role: .search) { SearchScreen() }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
@@ -138,8 +138,10 @@ struct RootView: View {
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationDragIndicator(.visible)
         }
-        .alert("Nem sikerült", isPresented: Binding { app.problem != nil } set: { if !$0 { app.problem = nil } }) {} message: { Text(app.problem ?? "") }
+        .alert(say("Nem sikerült"), isPresented: Binding { app.problem != nil } set: { if !$0 { app.problem = nil } }) {} message: { Text(app.problem ?? "") }
         .tint(Color.accentColor)
+        .environment(\.locale, Words.shared.locale)
+        .onChange(of: Words.shared.language) { page.languageChanged() }
     }
 }
 
@@ -153,17 +155,20 @@ private struct LiveBar: View {
             if let journey = app.journey {
                 Image(systemName: "arrow.triangle.turn.up.right.diamond.fill").foregroundStyle(.tint)
                 Text(journey).lineLimit(1)
+                if page.status.offline { Image(systemName: "wifi.slash").foregroundStyle(.orange).accessibilityLabel(say("Offline mód")) }
                 Spacer(minLength: 0)
-                Button("Minden jármű újra", systemImage: "xmark.circle.fill") { app.endJourney() }.labelStyle(.iconOnly).foregroundStyle(.secondary)
+                Button(say("Minden jármű újra"), systemImage: "xmark.circle.fill") { app.endJourney() }.labelStyle(.iconOnly).foregroundStyle(.secondary)
             } else {
                 Button { app.show(.list, over: false) } label: {
                     HStack(spacing: 10) {
-                        Circle().fill(page.status.note.isEmpty ? .green : .orange).frame(width: 9, height: 9)
+                        if page.status.offline { Image(systemName: "wifi.slash").foregroundStyle(.orange) } else {
+                            Circle().fill(!page.status.note.isEmpty ? .orange : page.status.live ? .green : .gray).frame(width: 9, height: 9)
+                        }
                         Text(page.status.text).monospacedDigit().contentTransition(.numericText())
                         Spacer(minLength: 0)
                         Image(systemName: "list.bullet").foregroundStyle(.secondary)
                     }.contentShape(.rect)
-                }.buttonStyle(.plain).accessibilityHint("Megnyitja a térképen látható járművek listáját")
+                }.buttonStyle(.plain).accessibilityHint(say("Megnyitja a térképen látható járművek listáját"))
             }
         }.font(.subheadline.weight(.semibold)).padding(.horizontal, 18)
     }
