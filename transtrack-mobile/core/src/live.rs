@@ -3,6 +3,7 @@ use crate::geo::metres;
 use crate::metro::Metro;
 use crate::model::{now, About, Alert, Failure, Kind, Moving, Vehicle};
 use crate::source;
+use crate::store;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -20,11 +21,14 @@ pub struct Fix(i64, f64, f64, Option<i32>, Option<i32>);
 /// `held` is the time of a report that looked wrong and waits for the next one to confirm it.
 struct Entry { n: u32, vehicle: Vehicle, trail: VecDeque<Fix>, held: Option<i64> }
 
+/// `old`: what is known is from before the poller rested or the app started, and the pages have not been given it.
+/// `kept`: the picture from the phone's storage, there until the first live one.
 #[derive(Default)]
-struct State { vehicles: HashMap<String, Entry>, count: u32, error: Option<String>, updated: Option<i64> }
+struct State { vehicles: HashMap<String, Entry>, count: u32, error: Option<Failure>, updated: Option<i64>, old: bool, kept: Option<Event>, saved: i64 }
 
+/// `at`: when they last came; `tried`: when they were last asked for in vain.
 #[derive(Default)]
-struct Notices { items: Arc<Vec<Alert>>, by_trip: HashMap<String, Vec<usize>>, at: Option<Instant> }
+struct Notices { items: Arc<Vec<Alert>>, by_trip: HashMap<String, Vec<usize>>, at: Option<Instant>, tried: Option<Instant> }
 
 pub struct Live { state: Mutex<State>, notices: Mutex<Notices>, refresh: tokio::sync::Mutex<()>, tx: broadcast::Sender<Event>, wake: Notify, pub every: u64 }
 
@@ -81,27 +85,63 @@ fn doubtful(trail: &VecDeque<Fix>, m: &Moving) -> bool {
     a.0 * b.0 + a.1 * b.1 < -0.64 * a.0.hypot(a.1) * b.0.hypot(b.1)
 }
 
+/// Every vehicle, for a page that has none yet.
+fn picture(s: &State) -> Event {
+    if let Some(kept) = s.kept.as_ref().filter(|_| s.vehicles.is_empty()) {
+        return kept.clone();
+    }
+    event("snapshot", &Update { about: s.vehicles.values().map(|e| Stated { n: e.n, about: &e.vehicle.about }).collect(), moving: s.vehicles.values().map(|e| row(e.n, &e.vehicle.moving)).collect(), gone: vec![] })
+}
+
 impl Live {
     pub fn new(every: u64) -> Arc<Self> {
         Arc::new(Live { state: Mutex::default(), notices: Mutex::default(), refresh: Default::default(), tx: broadcast::channel(32).0, wake: Notify::new(), every })
     }
 
     fn status(&self, s: &State) -> Event {
-        event("status", &json!({ "error": s.error, "updated": s.updated, "every": self.every * 1000 }))
+        event("status", &json!({ "error": s.error.as_ref().map(|e| &e.1), "offline": s.error.as_ref().is_some_and(|e| e.0 == source::OFFLINE), "updated": s.updated, "every": self.every * 1000 }))
+    }
+
+    /// Whether the last question to MÁVPlusz went unanswered.
+    pub fn failing(&self) -> bool {
+        lock(&self.state).error.is_some()
+    }
+
+    /// Takes back the last picture kept on the phone. Shown only if no live one comes.
+    pub fn restore(&self) {
+        let Some((_, bytes)) = store::get(store::LIVE, "vehicles") else { return };
+        let Some((at, picture)) = std::str::from_utf8(&bytes).ok().and_then(|t| t.split_once('\n')) else { return };
+        let mut s = lock(&self.state);
+        if let (None, Ok(at)) = (s.updated, at.parse()) {
+            (s.updated, s.kept, s.old) = (Some(at), Some(picture.into()), true);
+        }
+    }
+
+    /// Keeps the current picture on the phone for a time without the internet.
+    pub fn keep(&self) {
+        let (at, picture) = {
+            let mut s = lock(&self.state);
+            let Some(at) = s.updated.filter(|&at| at > s.saved && !s.vehicles.is_empty()) else { return };
+            s.saved = at;
+            (at, picture(&s))
+        };
+        store::put(store::LIVE, "vehicles", format!("{at}\n{picture}").as_bytes());
     }
 
     /// The current picture, and everything after it with nothing lost in between.
     pub fn subscribe(&self) -> ([Event; 2], broadcast::Receiver<Event>) {
         let mut s = lock(&self.state);
-        // Positions from before the poller rested are not shown as live.
         // Told by the wall clock: a phone's other clocks stop while it sleeps.
         let age = s.updated.map_or(i64::MAX, |t| now() - t / 1000);
+        // Positions from before the poller rested are not shown as live. They wait until it turns out that there are no newer ones.
         if self.tx.receiver_count() == 0 && age > 60 {
-            s.vehicles.clear();
+            s.old = true;
+            s.error = None;
         }
         let rx = self.tx.subscribe();
-        let all = Update { about: s.vehicles.values().map(|e| Stated { n: e.n, about: &e.vehicle.about }).collect(), moving: s.vehicles.values().map(|e| row(e.n, &e.vehicle.moving)).collect(), gone: vec![] };
-        let first = [self.status(&s), event("snapshot", &all)];
+        let nothing = Update { about: vec![], moving: vec![], gone: vec![] };
+        let status = if s.old { event("status", &json!({ "error": null, "offline": false, "updated": null, "every": self.every * 1000 })) } else { self.status(&s) };
+        let first = [status, if s.old { event("snapshot", &nothing) } else { picture(&s) }];
         if age >= self.every as i64 {
             self.wake.notify_one();
         }
@@ -118,8 +158,13 @@ impl Live {
             match self.poll(&mut metro).await {
                 Ok(()) => failures = 0,
                 Err(e) => {
-                    failures += 1;
-                    lock(&self.state).error = Some(e.1);
+                    // Without a connection nothing reaches MÁVPlusz, so there is no reason to wait longer and longer.
+                    failures = if e.0 == source::OFFLINE { 0 } else { failures + 1 };
+                    let mut s = lock(&self.state);
+                    s.error = Some(e);
+                    if std::mem::take(&mut s.old) {
+                        let _ = self.tx.send(picture(&s));
+                    }
                 }
             }
             let status = self.status(&lock(&self.state));
@@ -152,6 +197,13 @@ impl Live {
             stays
         });
         drop(present);
+
+        // After a long gap nothing glides across the country: everything starts from the new picture.
+        let anew = std::mem::take(&mut s.old) || s.updated.is_none_or(|t| now() - t / 1000 > 300);
+        if anew {
+            s.vehicles.clear();
+        }
+        s.kept = None;
 
         let (mut told, mut moved) = (Vec::new(), Vec::new());
         for mut v in list {
@@ -209,14 +261,23 @@ impl Live {
             gone,
         };
         // Written once, then shared by every open page.
-        let _ = self.tx.send(event("update", &update));
+        let _ = self.tx.send(event(if anew { "snapshot" } else { "update" }, &update));
+        let due = s.updated > Some(s.saved + 120_000);
+        drop(guard);
+        if due {
+            self.keep();
+        }
         Ok(())
     }
 
     pub async fn refresh_notices(&self) {
         let _one = self.refresh.lock().await;
-        if lock(&self.notices).at.is_some_and(|t| t.elapsed() < Duration::from_secs(180)) {
-            return;
+        {
+            let n = lock(&self.notices);
+            let within = |t: Option<Instant>, s| t.is_some_and(|t| t.elapsed() < Duration::from_secs(s));
+            if within(n.at, 180) || within(n.tried, 15) {
+                return;
+            }
         }
         match source::notices().await {
             Ok(items) => {
@@ -226,14 +287,23 @@ impl Live {
                         by_trip.entry(trip.id.clone()).or_default().push(i);
                     }
                 }
-                *lock(&self.notices) = Notices { items: Arc::new(items), by_trip, at: Some(Instant::now()) };
+                store::put(store::LIVE, "notices", &serde_json::to_vec(&items).unwrap_or_default());
+                *lock(&self.notices) = Notices { items: Arc::new(items), by_trip, at: Some(Instant::now()), tried: None };
             }
-            Err(e) => eprintln!("Zavarok: {}", e.1),
+            Err(e) => {
+                eprintln!("Zavarok: {}", e.1);
+                lock(&self.notices).tried = Some(Instant::now());
+            }
         }
     }
 
-    pub fn notices(&self) -> Arc<Vec<Alert>> {
-        lock(&self.notices).items.clone()
+    /// The notices as JSON: the latest that came, or else the ones kept on the phone.
+    pub fn notices(&self) -> Result<Vec<u8>, Failure> {
+        let (items, came) = { let n = lock(&self.notices); (n.items.clone(), n.at.is_some()) };
+        if came {
+            return Ok(serde_json::to_vec(&*items).unwrap_or_default());
+        }
+        store::get(store::LIVE, "notices").map(|k| k.1).ok_or_else(|| lock(&self.state).error.clone().unwrap_or_else(source::no_connection))
     }
 
     /// MÁV often announces a cancelled or replaced train only in a notice, while its timetable still looks normal.

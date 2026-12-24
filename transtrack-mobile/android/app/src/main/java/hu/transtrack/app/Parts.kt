@@ -49,7 +49,7 @@ private val dark @Composable get() = androidx.compose.foundation.isSystemInDarkT
 @Composable fun LineBadge(badge: JSONObject) = Box(Modifier.widthIn(46.dp, 88.dp).heightIn(min = 30.dp).clip(RoundedCornerShape(9.dp)).background(hex(badge.s("color"))).padding(horizontal = 8.dp), Alignment.Center) {
     Text(badge.s("text"), color = hex(badge.s("ink")), style = type.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
-@Composable fun PlatformSign(text: String) = Box(Modifier.defaultMinSize(28.dp, 26.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF0A3FA8)).padding(horizontal = 7.dp).semantics { contentDescription = "Vágány: $text" }, Alignment.Center) { Text(text, color = Color.White, style = type.labelMedium, fontWeight = FontWeight.Bold) }
+@Composable fun PlatformSign(text: String) = Box(Modifier.defaultMinSize(28.dp, 26.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF0A3FA8)).padding(horizontal = 7.dp).semantics { contentDescription = say("Vágány: {}", text) }, Alignment.Center) { Text(text, color = Color.White, style = type.labelMedium, fontWeight = FontWeight.Bold) }
 @Composable fun Flag(text: String) = Box(Modifier.clip(RoundedCornerShape(6.dp)).background(colors.error).padding(horizontal = 7.dp, vertical = 1.dp)) { Text(text, color = colors.onError, style = type.labelMedium, fontWeight = FontWeight.Bold) }
 
 /** A clock time with the timetable's own struck out below it when they differ. */
@@ -79,14 +79,14 @@ private val dark @Composable get() = androidx.compose.foundation.isSystemInDarkT
     val more = n.s("text").isNotEmpty() || n.s("url").startsWith("https:")
     Surface(modifier.fillMaxWidth(), RoundedCornerShape(16.dp), if (dark) Color(0xFF332A12) else Color(0xFFFFF1CF), if (dark) Color(0xFFF3E6C4) else Color(0xFF3A2A00)) {
         Column(Modifier.clickable(more) { open = !open }.animateContentSize().padding(14.dp), Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Glyph(R.drawable.i_alerts, null, Modifier.size(20.dp)); Text(n.s("title"), Modifier.weight(1f), style = type.bodyMedium, fontWeight = FontWeight.Medium); if (more) Small(if (open) "Kevesebb" else "Bővebben", color = LocalContentColor.current.copy(alpha = 0.7f)) }
-            if (open) { if (n.s("text").isNotEmpty()) Text(n.s("text"), style = type.bodyMedium); if (n.s("url").startsWith("https:")) TextButton({ activity?.let { openLink(it, n.s("url")) } }) { Text("Részletek megnyitása") } }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Glyph(R.drawable.i_alerts, null, Modifier.size(20.dp)); Text(n.s("title"), Modifier.weight(1f), style = type.bodyMedium, fontWeight = FontWeight.Medium); if (more) Small(if (open) say("Kevesebb") else say("Bővebben"), color = LocalContentColor.current.copy(alpha = 0.7f)) }
+            if (open) { if (n.s("text").isNotEmpty()) Text(n.s("text"), style = type.bodyMedium); if (n.s("url").startsWith("https:")) TextButton({ activity?.let { openLink(it, n.s("url")) } }) { Text(say("Részletek megnyitása")) } }
         }
     }
 }
 
 @Composable fun Empty(text: String, retry: (() -> Unit)? = null) = Column(Modifier.fillMaxWidth().padding(28.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-    Text(text, color = soft, textAlign = TextAlign.Center); retry?.let { FilledTonalButton(it) { Text("Újra") } }
+    Text(text, color = soft, textAlign = TextAlign.Center); retry?.let { FilledTonalButton(it) { Text(say("Újra")) } }
 }
 
 /** Asks the page for something now, and again every few seconds while it is on screen. A failed refresh keeps what is already there. */
@@ -94,8 +94,8 @@ private val dark @Composable get() = androidx.compose.foundation.isSystemInDarkT
     var value by remember { mutableStateOf<JSONObject?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(attempt) {
-        var fresh = lead
+    var fresh by remember { mutableStateOf(lead) }
+    LaunchedEffect(attempt, Words.lang) {
         while (true) {
             try {
                 value = app.page.ask(command, JSONObject(args.toString()).put("fresh", fresh)); fresh = false

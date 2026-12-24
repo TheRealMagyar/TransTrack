@@ -6,11 +6,13 @@ mod metro;
 mod model;
 mod raw;
 mod source;
+mod store;
 
 use include_dir::{include_dir, Dir};
 use live::{Event, Live};
 use model::{Day, Failure, Res};
 use serde::Serialize;
+use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
@@ -51,14 +53,30 @@ impl App {
             if cache.len() > 100 {
                 cache.retain(|_, s| s.until > t);
             }
-            let slot = cache.entry(key).or_insert_with(|| Slot { until: t, cell: Arc::default() });
+            let slot = cache.entry(key.clone()).or_insert_with(|| Slot { until: t, cell: Arc::default() });
             if slot.until <= t {
                 *slot = Slot { until: t + Duration::from_secs(ttl), cell: Arc::default() };
             }
             slot.cell.clone()
         };
-        // A failure is not stored, so the next request tries again.
-        Ok(cell.get_or_try_init(|| async { load().await.map(|v| json(&v)) }).await?.clone())
+        let shelf = if key.starts_with("search ") { store::SEARCHES } else { store::ANSWERS };
+        // A failure is not cached, so the next request tries again.
+        let answer = cell.get_or_try_init(|| async {
+            let body = json(&load().await?);
+            store::put(shelf, &key, &body);
+            Ok(body)
+        });
+        // While MÁVPlusz is known to be out of reach, the kept answer comes soon instead of after a long wait.
+        let limit = Duration::from_secs(if self.live.failing() { 4 } else { 60 });
+        let failure = match tokio::time::timeout(limit, answer).await {
+            Ok(Ok(body)) => return Ok(body.clone()),
+            Ok(Err(e)) => e,
+            Err(_) => source::no_connection(),
+        };
+        if failure.0 < 500 {
+            return Err(failure);
+        }
+        store::get(shelf, &key).map(|(at, body)| dated(at, body)).ok_or(failure)
     }
 
     /// Everything that has happened since the last call, or the whole picture on the first one.
@@ -129,16 +147,41 @@ impl App {
                 if text.chars().count() < 2 {
                     return Ok(b"[]".to_vec());
                 }
-                self.cached(format!("search {}", text.to_lowercase()), 600, || source::search(&text)).await
+                let found = self.cached(format!("search {}", text.to_lowercase()), 600, || source::search(&text)).await;
+                found.or_else(|e| if e.0 < 500 { Err(e) } else { known_places(&text).ok_or(e) })
             }
             "alerts" => {
                 live.refresh_notices().await;
-                Ok(json(&*live.notices()))
+                live.notices()
             }
             "track" => Ok(json(&live.trail(&need(q)?))),
             _ => Err(Failure(404, "Nincs ilyen oldal".into())),
         }
     }
+}
+
+/// Adds to a kept answer when it was given.
+fn dated(at: i64, body: Vec<u8>) -> Vec<u8> {
+    match body.strip_prefix(b"{") {
+        Some(rest) if rest != b"}" => [format!("{{\"saved\":{at},").as_bytes(), rest].concat(),
+        _ => body,
+    }
+}
+
+/// Stops with this in their name from all the searches made before.
+fn known_places(text: &str) -> Option<Vec<u8>> {
+    let (low, mut seen, mut out) = (text.to_lowercase(), std::collections::HashSet::new(), Vec::new());
+    for list in store::all(store::SEARCHES) {
+        for place in serde_json::from_slice::<Vec<Value>>(&list).unwrap_or_default() {
+            let fits = place["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&low));
+            if fits && seen.insert(place["id"].to_string()) {
+                out.push(place);
+            }
+        }
+    }
+    out.sort_by_key(|p| { let name = p["name"].as_str().unwrap_or_default().to_lowercase(); (!name.starts_with(&low), name.chars().count()) });
+    out.truncate(40);
+    (!out.is_empty()).then(|| json(&out))
 }
 
 fn json(v: &impl Serialize) -> Vec<u8> {
@@ -166,9 +209,21 @@ pub fn request(url: &str) -> Reply {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let path = path.trim_start_matches('/');
     if let Some(name) = path.strip_prefix("api/") {
-        let q = query.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (unescape(k), unescape(v))).collect();
+        let q: Params = query.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (unescape(k), unescape(v))).collect();
+        // The first thing the apps ask: where the phone lets them keep files.
+        if name == "keep" {
+            store::open(q.get("dir").map_or("", String::as_str));
+            APP.live.restore();
+            return Reply { status: 200, kind: JSON, body: b"{}".as_slice().into() };
+        }
         return match APP.rt.block_on(APP.api(name, &q)) {
             Ok(body) => Reply { status: 200, kind: JSON, body: body.into() },
+            Err(e) => Reply { status: e.0, kind: JSON, body: json(&serde_json::json!({ "error": e.1 })).into() },
+        };
+    }
+    if let Some(piece) = path.strip_prefix("map/") {
+        return match APP.rt.block_on(source::map_piece(piece)) {
+            Ok(body) => Reply { status: 200, kind: "application/octet-stream", body: body.into() },
             Err(e) => Reply { status: e.0, kind: JSON, body: json(&serde_json::json!({ "error": e.1 })).into() },
         };
     }
@@ -178,6 +233,7 @@ pub fn request(url: &str) -> Reply {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
+        Some("json") => JSON,
         Some("svg") => "image/svg+xml",
         Some("woff2") => "font/woff2",
         _ => "text/plain; charset=utf-8",
@@ -188,6 +244,7 @@ pub fn request(url: &str) -> Reply {
 /// The app has gone to the background: nothing is asked from MÁVPlusz until the page calls again.
 pub fn pause() {
     *lock(&APP.feed) = None;
+    APP.live.keep();
     // Connections rarely survive a phone's sleep; the next request opens a new one instead of waiting for a dead one.
     source::reconnect();
 }
@@ -268,6 +325,18 @@ mod tests {
         assert_eq!(unescape("K%C5%91b%C3%A1nya+als%c3%b3"), "Kőbánya alsó");
         assert_eq!(unescape("100%"), "100%");
         assert_eq!(unescape("%zz%4"), "%zz%4");
+    }
+
+    #[test]
+    fn kept_answers() {
+        store::tests::folder();
+        assert_eq!(dated(5, b"{\"a\":1}".to_vec()), b"{\"saved\":5,\"a\":1}");
+        assert_eq!(dated(5, b"[1]".to_vec()), b"[1]");
+        store::put(store::SEARCHES, "search kele", r#"[{"id":"1","name":"Budapest-Keleti"},{"id":"2","name":"Kelenföld"}]"#.as_bytes());
+        store::put(store::SEARCHES, "search kel", r#"[{"id":"2","name":"Kelenföld"}]"#.as_bytes());
+        let ids = |q| serde_json::from_slice::<Vec<Value>>(&known_places(q).unwrap()).unwrap().iter().map(|p| p["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!((ids("KEL"), ids("keleti")), (vec!["2".to_owned(), "1".into()], vec!["1".to_owned()]));
+        assert!(known_places("szeged").is_none());
     }
 
     #[test]
