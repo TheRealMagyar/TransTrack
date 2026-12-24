@@ -1,1 +1,9 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:pathData="M37,66 71,42" android:strokeColor="#ffffff" android:strokeWidth="6" android:strokeLineCap="round" /><path android:pathData="M54,54m-11,0a11,11 0 1,0 22,0a11,11 0 1,0 -22,0" android:fillColor="#ffc72c" android:strokeColor="#0d47b8" android:strokeWidth="3" /></vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The drawing is made on 1024 units, which fill the 72dp that a launcher shows. -->
+    <group android:scaleX="0.0703125" android:scaleY="0.0703125" android:translateX="18" android:translateY="18">
+        <path android:pathData="M214,304H302A150,150 0,0 1,452 454V790" android:strokeWidth="100" android:strokeLineCap="round"><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="0" android:startY="250" android:endX="0" android:endY="850" android:startColor="#ffffff" android:endColor="#d3e2ff" /></aapt:attr></path>
+        <path android:pathData="M810,304H722A150,150 0,0 0,572 454V790" android:strokeWidth="100" android:strokeLineCap="round"><aapt:attr name="android:strokeColor"><gradient android:type="linear" android:startX="0" android:startY="250" android:endX="0" android:endY="850" android:startColor="#5ff0ff" android:endColor="#19b5ff" /></aapt:attr></path>
+        <path android:pathData="M360,612a92,92 0,1 0,184 0a92,92 0,1 0,-184 0" android:fillColor="#ffb800" />
+        <path android:pathData="M414,612a38,38 0,1 0,76 0a38,38 0,1 0,-76 0" android:fillColor="#ffffff" />
+    </group>
+</vector>

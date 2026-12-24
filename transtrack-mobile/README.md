@@ -4,7 +4,7 @@
 
 ## Android
 
-**Telepítés:** másold a `TransTrack.apk` fájlt a telefonra, nyisd meg, és engedélyezd az ismeretlen forrásból telepítést. Android 8 vagy újabb, 64 bites telefon kell.
+**Telepítés:** a telefonon töltsd le a [TransTrack.apk](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.apk) fájlt, nyisd meg, és engedélyezd az ismeretlen forrásból telepítést. Android 8 vagy újabb, 64 bites telefon kell.
 
 **Fordítás:** [Rust](https://rustup.rs) és az Android SDK (benne az NDK 28.2.13676358) kell hozzá, Macen vagy Linuxon. Az `android` mappában: `./gradlew assembleRelease`. Vagy nyisd meg a mappát Android Studióban.
 
@@ -25,9 +25,23 @@ Ingyenes Apple-fiókkal a telepített app 7 napig működik, utána újra kell t
 
 A `.github/workflows/apps.yml` a GitHub gépein lefordítja mindkét appot, és iPhone-szimulátorban képernyőképeket készít. Az eredmény a futás oldalán, az Artifacts résznél tölthető le.
 
+## Nyelv
+
+Az app alapból magyar. Angolra az **Adatok** lapon lehet váltani, iPhone-on a jobb felső földgömb ikonnal az **Útvonal** és a **Zavarok** lapon is. A magyar szövegek a kódban vannak (`say("…")`), az angol megfelelőjük a `web/en.json` fájlban. A megállók neve és a MÁV közleményei angolul is magyarul jelennek meg, mert a forrás csak így adja.
+
+## Offline mód
+
+Internet nélkül az app a telefonra mentett adatokat mutatja, és kiírja, hogy offline módban van, és mikoriak az adatok. Mentve van:
+
+- a járművek utolsó ismert helyzete és a zavarok,
+- minden járat, indulási tábla, útvonal és keresés, amit egyszer már megnyitottál,
+- a térkép azon részei, amelyeket már láttál (legfeljebb 120 MB; a heti térképfrissítés után is megmaradnak).
+
+Amit még nem nyitottál meg, ahhoz internet kell. Ha visszajön a kapcsolat, az app magától vált élő adatokra.
+
 ## Felépítés
 
-- `core/`: az adatmotor Rustban. Fájlt és adatot is kérésre ad (`/api/trip?id=…`), portot nem nyit.
+- `core/`: az adatmotor Rustban, az offline mentéssel együtt (`store.rs`). Fájlt és adatot is kérésre ad (`/api/trip?id=…`), portot nem nyit.
 - `web/`: a térkép (MapLibre, three.js) és minden számítás. A natív képernyők a `TT.ask` hívással innen kapják a kész szövegeket, ezért a két app mindig ugyanazt mutatja.
 - `ios/`: SwiftUI felület.
 - `android/`: Jetpack Compose felület.

@@ -1,1 +1,8 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:pathData="M37,66 44,61M64,47 71,42" android:strokeColor="#fff" android:strokeWidth="6" android:strokeLineCap="round" /><path android:pathData="M54,54m-10,0a10,10 0 1,0 20,0a10,10 0 1,0 -20,0" android:fillColor="#fff" /></vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The drawing is made on 1024 units, which fill the 72dp that a launcher shows. -->
+    <group android:scaleX="0.0703125" android:scaleY="0.0703125" android:translateX="18" android:translateY="18">
+        <path android:pathData="M214,304H302A150,150 0,0 1,452 454V462M452,762V790" android:strokeWidth="100" android:strokeLineCap="round" android:strokeColor="#ffffff" />
+        <path android:pathData="M810,304H722A150,150 0,0 0,572 454V790" android:strokeWidth="100" android:strokeLineCap="round" android:strokeColor="#ffffff" />
+        <path android:pathData="M406,612a46,46 0,1 0,92 0a46,46 0,1 0,-92 0" android:strokeWidth="32" android:strokeColor="#ffffff" />
+    </group>
+</vector>

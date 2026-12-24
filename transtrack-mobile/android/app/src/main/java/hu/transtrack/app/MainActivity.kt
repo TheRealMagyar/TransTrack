@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.location.Location
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -76,13 +77,19 @@ class AppState(val page: MapPage, val scope: CoroutineScope, private val activit
     fun endJourney() { journey = null; page.tell("endPlan") }
     fun focus(mode: String) = scope.launch { try { page.ask("focus", json("mode" to mode)) } catch (e: Exception) { problem = e.message } }
 
+    fun speak(lang: String) {
+        activity.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putString("lang", lang).apply()
+        Words.lang = lang
+        page.tell("language", json("name" to lang))
+    }
+
     suspend fun whereAmI(): Location? {
         if (locating) return null
         locating = true
         try {
-            if (!activity.mayLocate()) { problem = "A helyed meghatározásához engedélyezd a helyadatokat a telefon beállításaiban."; return null }
+            if (!activity.mayLocate()) { problem = say("A helyed meghatározásához engedélyezd a helyadatokat a telefon beállításaiban."); return null }
             val here = withTimeoutOrNull(20_000) { activity.location() }
-            if (here == null) problem = "Nem sikerült meghatározni a helyedet." else page.tell("me", json("lat" to here.latitude, "lon" to here.longitude))
+            if (here == null) problem = say("Nem sikerült meghatározni a helyedet.") else page.tell("me", json("lat" to here.latitude, "lon" to here.longitude))
             return here
         } finally { locating = false }
     }
@@ -97,6 +104,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Core.request("/api/keep?dir=" + Uri.encode(noBackupFilesDir.path + "/kept"))
+        Words.lang = getSharedPreferences("app", MODE_PRIVATE).getString("lang", null) ?: "hu"
         app = AppState(MapPage(this, scope), scope, this)
         setContent {
             val dark = isSystemInDarkTheme(); val context = LocalContext.current

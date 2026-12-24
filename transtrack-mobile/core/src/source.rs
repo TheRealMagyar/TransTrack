@@ -4,6 +4,7 @@
 use crate::geo::{decode_polyline, Point};
 use crate::model::*;
 use crate::raw;
+use crate::store;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -23,7 +24,7 @@ fn http() -> reqwest::Client {
     let build = || {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         // Pings notice when the phone has changed networks and the old connection leads nowhere.
-        reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).pool_idle_timeout(Duration::from_secs(90)).http2_keep_alive_interval(Duration::from_secs(10)).http2_keep_alive_timeout(Duration::from_secs(6)).build().expect("HTTP kliens")
+        reqwest::Client::builder().connect_timeout(Duration::from_secs(8)).pool_idle_timeout(Duration::from_secs(90)).http2_keep_alive_interval(Duration::from_secs(10)).http2_keep_alive_timeout(Duration::from_secs(6)).build().expect("HTTP kliens")
     };
     HTTP.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(build).clone()
 }
@@ -49,6 +50,12 @@ impl Pause {
     fn message(&self) -> Failure {
         Failure(503, format!("A MÁVPlusz most nem ad adatot ({}). Újrapróbálom {}-kor", self.status, local_time(self.until + 59)))
     }
+}
+
+/// The status of a failure to reach MÁVPlusz at all: most often the phone has no internet.
+pub const OFFLINE: u16 = 504;
+pub fn no_connection() -> Failure {
+    Failure(OFFLINE, "Nincs internetkapcsolat, vagy a MÁVPlusz nem érhető el".into())
 }
 
 static SENT: AtomicU64 = AtomicU64::new(0);
@@ -93,7 +100,7 @@ async fn gql<T: DeserializeOwned>(query: &str, variables: Value, seconds: u64) -
             cause = deeper;
         }
         eprintln!("MÁVPlusz: {}", cause.to_string().chars().take(200).collect::<String>());
-        Failure(502, "A MÁVPlusz most nem elérhető".into())
+        no_connection()
     };
     SENT.fetch_add(1, Relaxed);
     let body = serde_json::to_vec(&json!({ "query": query, "variables": variables })).unwrap_or_default();
@@ -127,6 +134,51 @@ async fn gql<T: DeserializeOwned>(query: &str, variables: Value, seconds: u64) -
         eprintln!("MÁVPlusz: {}", answer.errors.first().map(Value::to_string).unwrap_or_default());
         odd()
     })
+}
+
+const TILES: &str = "https://tiles.openfreemap.org/";
+
+/// Tiles get a new dated address every week ("planet/20261216_001001_pt/9/283/178.pbf"). They are kept without the
+/// date, or last week's map would be lost offline as soon as the new list of tiles has come.
+fn undated(path: &str) -> Option<String> {
+    let (date, tile) = path.strip_prefix("planet/")?.split_once('/')?;
+    date.starts_with(|c: char| c.is_ascii_digit()).then(|| format!("planet/{tile}"))
+}
+
+/// A piece of the base map. Letters and icons never change under the same address, so one that is on the phone is used
+/// as it is, and a tile for a month; the rest is asked for again, and the kept one serves when that fails.
+pub async fn map_piece(path: &str) -> Res<Vec<u8>> {
+    let tile = undated(path);
+    let key = tile.as_deref().unwrap_or(path);
+    let kept = store::get(store::TILES, key);
+    let lasting = [".pbf", ".png"].iter().any(|end| path.ends_with(end)) || path.starts_with("sprites/");
+    if lasting {
+        match kept {
+            Some((at, bytes)) if tile.is_none() => {
+                store::used(store::TILES, key, at);
+                return Ok(bytes);
+            }
+            Some((at, bytes)) if crate::model::now() - at < 30 * 86_400 => return Ok(bytes),
+            _ => {}
+        }
+    }
+    let load = async {
+        let res = http().get(format!("{TILES}{path}")).timeout(Duration::from_secs(if kept.is_some() { 5 } else { 20 })).send().await.map_err(|_| no_connection())?;
+        match res.status().as_u16() {
+            200 => res.bytes().await.map(|b| b.to_vec()).map_err(|_| no_connection()),
+            // There is nothing to draw there, which is an answer too.
+            204 => Ok(Vec::new()),
+            status => Err(Failure(status, "A térkép nem elérhető".into())),
+        }
+    };
+    match (load.await, kept) {
+        (Ok(bytes), _) => {
+            store::put(store::TILES, key, &bytes);
+            Ok(bytes)
+        }
+        (Err(_), Some((_, bytes))) => Ok(bytes),
+        (Err(e), None) => Err(e),
+    }
 }
 
 pub async fn vehicles() -> Res<Vec<Vehicle>> {
@@ -371,6 +423,12 @@ pub async fn metro_timetable(day: Day) -> Res<Vec<MetroPattern>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiles_are_kept_without_their_date() {
+        assert_eq!(undated("planet/20261216_001001_pt/9/283/178.pbf").as_deref(), Some("planet/9/283/178.pbf"));
+        assert!(undated("planet").is_none() && undated("fonts/Noto Sans Bold/0-255.pbf").is_none());
+    }
 
     #[test]
     fn bursts_are_spread_out() {

@@ -1,7 +1,10 @@
 // The map inside the phone apps. It draws the map and the vehicles, and works out what the native screens show:
 // Swift and Kotlin call `TT.ask` and get back plain, ready-to-print data. Both apps share every rule in here.
 import * as focus3d from './focus.js';
-import { headFor, mercator, onRail, place, VehicleLayer } from './vehicles.js';
+import { drive, EXACT, hear } from './motion.js';
+import { headFor, mercator, place, VehicleLayer } from './vehicles.js';
+import { blank, transformRequest } from './tiles.js';
+import { clock, collator, dateFmt, day as dayFmt, num, said, say, speak } from './words.js';
 import { cumulative, disagreement, locate, metres, OLD, pointAt, project, stopDistances, tidy } from './geo.js';
 
 const MODES = {
@@ -20,26 +23,26 @@ function post(message) {
 }
 
 // ---- Words and numbers
-const clock = new Intl.DateTimeFormat('hu-HU', { timeZone: 'Europe/Budapest', hour: '2-digit', minute: '2-digit' });
-const dateFmt = new Intl.DateTimeFormat('hu-HU', { timeZone: 'Europe/Budapest', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const hm = (t) => (t == null ? '' : clock.format(t * 1000));
 const ink = (hex) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? '#14202b' : '#ffffff';
 };
 const colorOf = (v) => (v.color && !/^#(ffffff|000000)$/i.test(v.color) ? v.color : MODES[v.mode][1]);
-const num = (x, d = 0) => (+x.toFixed(d) || 0).toLocaleString('hu-HU', { maximumFractionDigits: d, minimumFractionDigits: d });
 const km = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${num(m / 1000, 1)} km`);
-const mins = (sec) => { const m = Math.round(sec / 60); return m < 1 ? '1 percen belül' : m < 60 ? `${m} perc` : `${Math.floor(m / 60)} óra${m % 60 ? ` ${m % 60} perc` : ''}`; };
+const mins = (sec) => { const m = Math.round(sec / 60); return m < 1 ? say('1 percen belül') : m < 60 ? say('{} perc', m) : m % 60 ? say('{} óra {} perc', Math.floor(m / 60), m % 60) : say('{} óra', m / 60); };
+/** The time, with the date when it is not today's. */
+const when = (at) => (dayFmt.format(at * 1000) === dayFmt.format(Date.now()) ? hm(at) : dateFmt.format(at * 1000));
 /** The operator's own speed when it reports one, otherwise the one worked out from the last two positions. */
 const speedOf = (v) => v.speed ?? v.calcSpeed;
 function delayOf(sec) {
   if (sec == null) return null;
   const m = Math.trunc(sec / 60);
-  return m >= 1 ? { text: `+${m} perc`, tone: m >= 5 ? 'late' : 'warn' } : m <= -2 ? { text: `${-m} perccel előbb`, tone: 'ok' } : { text: 'pontos', tone: 'ok' };
+  return m >= 1 ? { text: say('+{} perc', m), tone: m >= 5 ? 'late' : 'warn' } : m <= -2 ? { text: say('{} perccel előbb', -m), tone: 'ok' } : { text: say('pontos'), tone: 'ok' };
 }
-const badge = (v) => ({ text: v.line || MODES[v.mode][0], color: colorOf(v), ink: ink(colorOf(v)), mode: v.mode });
-const modeBadge = (m) => ({ text: MODES[m][0], color: MODES[m][1], ink: ink(MODES[m][1]), mode: m });
+const modeName = (m) => say(MODES[m][0]);
+const badge = (v) => ({ text: v.line || modeName(v.mode), color: colorOf(v), ink: ink(colorOf(v)), mode: v.mode });
+const modeBadge = (m) => ({ text: modeName(m), color: MODES[m][1], ink: ink(MODES[m][1]), mode: m });
 
 // ---- State
 const vehicles = new Map(), byNumber = new Map(), byTrip = new Map(); // by id, by the feed's short number, by trip
@@ -56,7 +59,7 @@ const nothing = { type: 'FeatureCollection', features: [] };
 const styleUrl = () => `https://tiles.openfreemap.org/styles/${dark.matches ? 'dark' : 'positron'}`;
 const map = new maplibregl.Map({
   container: 'map', style: styleUrl(), center: saved ? [saved.c.lng, saved.c.lat] : [19.0702, 47.4979], zoom: saved?.z ?? 11, minZoom: 5, maxZoom: 18, maxPitch: 0,
-  dragRotate: false, pitchWithRotate: false, touchPitch: false, renderWorldCopies: false, fadeDuration: 0, attributionControl: false, pixelRatio: Math.min(2.5, devicePixelRatio),
+  dragRotate: false, pitchWithRotate: false, touchPitch: false, renderWorldCopies: false, transformRequest, fadeDuration: 0, attributionControl: false, pixelRatio: Math.min(2.5, devicePixelRatio),
 });
 // MapLibre shifts a resting map picture to whole pixels, but not the lines drawn over it. While the map creeps
 // along under a followed vehicle it counts as moving, or the route would jitter against the streets.
@@ -100,7 +103,22 @@ map.on('style.load', () => {
   dress();
 });
 map.on('webglcontextrestored', () => map.once('styledata', () => dress()));
-map.on('error', (e) => { if (!dressed && !map.isStyleLoaded()) setTimeout(() => { if (!dressed) map.setStyle(styleUrl(), { diff: false }); }, 5000); console.warn(e.error?.message); });
+/** Without its real style the map would stay empty, vehicles and all; a plain ground stands in until it can be had. */
+let bare = false, holes = false;
+map.on('error', (e) => {
+  console.warn(e.error?.message);
+  holes = true;
+  if (dressed || bare || map.isStyleLoaded()) return;
+  bare = true;
+  map.setStyle(blank(dark.matches ? '#121a2b' : '#eceff3'), { diff: false });
+  setTimeout(() => { if (bare && !feedStatus.error) mend(); }, 15000);
+});
+/** Asks again for the pieces of the map that did not come. */
+function mend() {
+  if (!holes) return;
+  holes = bare = dressed = false;
+  map.setStyle(styleUrl(), { diff: false });
+}
 
 function setRoute(features) { routeData = { type: 'FeatureCollection', features }; map.getSource('route')?.setData(routeData); }
 const lineOf = (pts, properties) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates: pts.map(([a, b]) => [b, a]) } });
@@ -164,7 +182,8 @@ function focus(lat, lon, zoom) {
 // ---- Focus: one vehicle alone, seen from above or in 3D over a tilted map
 let focused = null; // { id, trip, route, flat, follow } while the view is open
 const tellFocus = (more) => post({ type: 'focus', mode: !focused ? '' : focused.flat ? 'flat' : 'deep', following: true, loading: false, ...more });
-const railOf = ({ line, from }) => (line.length > 1 ? { line, cum: cumulative(line), from } : null);
+const railOf = ({ line, from, halts }) => (line.length > 1 ? { line, cum: cumulative(line), from, halts } : null);
+const driveOf = (info) => { const track = railOf(info); return track && { track, from: track.from }; };
 async function openDeep(v, t, info) {
   closeFocus(true);
   const mine = (focused = { id: v.id, trip: t.id, route: t.id, path: railOf(info) });
@@ -178,7 +197,7 @@ async function openDeep(v, t, info) {
     console.error(e);
     if (focused !== mine) return;
     closeFocus();
-    throw new Error('A 3D nézet nem indult el. Ellenőrizd az internetkapcsolatot.');
+    throw new Error(say('A 3D nézet nem indult el. Ellenőrizd az internetkapcsolatot.'));
   }
 }
 /** Operators sometimes announce the next trip early: judging by its position and direction, is it still on its way to the last stop? */
@@ -191,13 +210,14 @@ function finishing(v, path) {
 /** At the end of the line the vehicle sets off on another trip, mostly back again; the open focus goes with it. */
 function nextTrip(v) {
   if (!v?.tripId || v.tripId === focused.trip || finishing(v, focused.path)) return;
+  if (!focused.flat && !focus3d.finish()) return;
   focused.trip = v.tripId;
   post({ type: 'vehicle', id: v.tripId, day: v.day, vehicle: v.id });
 }
 /** From above: the map stays flat with north up, and moves along under the vehicle. */
 function openFlat(v, t, info) {
   closeFocus(true);
-  focused = { id: v.id, trip: t.id, flat: true, follow: true, last: performance.now(), route: t.id, rail: railOf(info), path: railOf(info) };
+  focused = { id: v.id, trip: t.id, flat: true, follow: true, last: performance.now(), route: t.id, drive: driveOf(info), path: railOf(info) };
   // Zooming keeps the vehicle in place instead of the point between the fingers.
   map.touchZoomRotate.disable(); map.touchZoomRotate.enable({ around: 'center' }); map.touchZoomRotate.disableRotation();
   focus(v.lat, v.lon, v.mode === 'train' ? 14 : 15);
@@ -205,10 +225,10 @@ function openFlat(v, t, info) {
   trail(focused);
 }
 /** The place and direction of the vehicle: on its route, or as reported when it has left it. */
-function spot(o, v, t) {
-  const at = o.rail && onRail(o.rail, v, t);
-  if (at == null) return [...place(v, t), v.heading];
-  const p = pointAt(o.rail.line, o.rail.cum, at);
+function spot(o, v, t, dt = 0) {
+  if (!o.drive || !hear(o.drive, v, (feedStatus.every || 10000) / 1000)) return [...place(v, t), v.heading];
+  drive(o.drive, dt, EXACT);
+  const p = pointAt(o.drive.track.line, o.drive.track.cum, o.drive.at);
   return [...mercator(p.lat, p.lon), p.heading];
 }
 function showAlone(o) {
@@ -226,9 +246,9 @@ function trail(o) {
   o.last = t;
   if (!v) return;
   // Steps too small to see are saved up, so a vehicle standing still costs nothing.
-  const [x, y] = spot(o, v, t / 1000);
+  const [x, y] = spot(o, v, t / 1000, dt);
   if (o.x === undefined || Math.hypot(x - o.x, y - o.y) * scale > 0.1) showAlone(o);
-  if (!o.follow || inMotion()) return;
+  if (!o.follow || held || inMotion()) return;
   const f = free(), at = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter());
   const dx = o.x - at.x, dy = o.y + (f.bottom - f.top) / 2 / scale - at.y, gap = Math.hypot(dx, dy) * scale;
   if (gap < 0.05) return;
@@ -236,11 +256,15 @@ function trail(o) {
   map.jumpTo({ center: new maplibregl.MercatorCoordinate(at.x + dx * k, at.y + dy * k).toLngLat() });
 }
 map.on('dragstart', (e) => { if (focused?.flat && e.originalEvent) { focused.follow = false; tellFocus({ following: false }); } });
+// Re-centring would cancel a drag before it begins, so it pauses while a finger or button is down.
+let held = false;
+map.getCanvasContainer().addEventListener('pointerdown', () => { held = true; });
+for (const kind of ['pointerup', 'pointercancel', 'blur']) addEventListener(kind, () => { held = false; });
 
 let signs = [];
 /** Names the ends of the route and the next stop on the map. */
 function showSigns(t, nextI) {
-  const end = t.stops.length - 1, wanted = [[0, 'Innen indult'], [end, 'Ide tart'], ...(nextI > 0 && nextI < end ? [[nextI, 'Következő']] : [])].filter(([i]) => t.stops[i]?.lat);
+  const end = t.stops.length - 1, wanted = [[0, say('Innen indult')], [end, say('Ide tart')], ...(nextI > 0 && nextI < end ? [[nextI, say('Következő')]] : [])].filter(([i]) => t.stops[i]?.lat);
   signs.forEach((m) => m.remove());
   signs = wanted.map(([i, text]) => {
     const element = document.createElement('div'), small = document.createElement('small');
@@ -265,34 +289,36 @@ function closeFocus(quiet) {
 async function get(path, params) {
   const r = await fetch(`/api/${path}?${new URLSearchParams(Object.entries(params || {}).filter(([, v]) => v != null && v !== ''))}`);
   const body = await r.json().catch(() => ({ error: 'Belső hiba történt' }));
-  if (!r.ok) throw new Error(body.error);
+  if (!r.ok) throw new Error(said(body.error));
   return body;
 }
+const listed = (...parts) => parts.filter(Boolean).join(', ');
 const joined = (...parts) => parts.filter(Boolean).join(' · ');
+/** Says so when an answer is an older one from the phone's storage. */
+const keptNote = ({ saved }) => (saved ? [{ title: say(feedStatus.offline ? 'Offline mód, mentett adat: {}' : 'Mentett adat: {}', when(saved)), text: '', url: '', tone: 'warn' }] : []);
 const alertOf = (a) => ({ title: a.title, text: a.text || '', url: a.url || '', tone: 'warn' });
-const collator = new Intl.Collator('hu', { numeric: true });
 const byDelay = (x, y) => (y.delay ?? -1e9) - (x.delay ?? -1e9) || collator.compare(x.line, y.line);
 
 function rowOf(v) {
   return {
-    key: v.id, id: v.tripId, day: v.day || '', vehicle: v.id, badge: badge(v), title: v.to || 'Ismeretlen cél', flag: v.cancelled ? 'nem közlekedik' : v.replacement ? 'pótlóbusz' : '',
-    sub: joined(v.name !== v.line && v.name, v.atStop ? `Itt áll: ${v.atStop}` : v.next && `Következő: ${v.next}${v.nextPlatform ? `, ${v.nextPlatform}. vágány` : ''}`, v.reason) || MODES[v.mode][0],
-    delay: delayOf(v.delay), end: speedOf(v) != null ? `${speedOf(v)} km/h` : v.estimated === 'timetable' ? 'menetrendből' : '',
+    key: v.id, id: v.tripId, day: v.day || '', vehicle: v.id, badge: badge(v), title: v.to || say('Ismeretlen cél'), flag: v.cancelled ? say('nem közlekedik') : v.replacement ? say('pótlóbusz') : '',
+    sub: joined(v.name !== v.line && v.name, v.atStop ? say('Itt áll: {}', v.atStop) : v.next && (v.nextPlatform ? say('Következő: {}, {}. vágány', v.next, v.nextPlatform) : say('Következő: {}', v.next)), v.reason) || modeName(v.mode),
+    delay: delayOf(v.delay), end: speedOf(v) != null ? `${speedOf(v)} km/h` : v.estimated === 'timetable' ? say('menetrendből') : '',
   };
 }
 function list() {
   const box = map.getContainer(), f = free(), nw = map.unproject([0, f.top]), se = map.unproject([box.clientWidth, box.clientHeight - f.bottom]);
   const all = [...vehicles.values()].filter((v) => shown(v) && v.lat > se.lat && v.lat < nw.lat && v.lon > nw.lng && v.lon < se.lng).sort(byDelay);
   return { rows: all.slice(0, 100).map(rowOf), total: all.length,
-    note: !vehicles.size ? feedStatus.error || 'Járművek betöltése…' : !all.length ? 'Ezen a területen most nincs jármű. Mozgasd a térképet, vagy kapcsolj be több járműtípust.' : all.length > 100 ? `Még ${all.length - 100} jármű. Nagyíts rá a térképre a szűkítéshez.` : '' };
+    note: !vehicles.size ? (feedStatus.error ? said(feedStatus.error) : say('Járművek betöltése…')) : !all.length ? say('Ezen a területen most nincs jármű. Mozgasd a térképet, vagy kapcsolj be több járműtípust.') : all.length > 100 ? say('Még {} jármű. Nagyíts rá a térképre a szűkítéshez.', all.length - 100) : '' };
 }
 
 async function alerts() {
   const items = (await get('alerts')).filter((a) => !a.end || a.end > now()), later = (a) => a.start > now();
   return { groups: [['replacement', 'Pótlás most'], ['cancelled', 'Kimaradó járatok'], ['info', 'Forgalmi hírek'], ['delay', 'Késések oka'], ['later', 'Később várható']].map(([kind, title]) => ({
-    kind, title, items: items.filter((a) => (later(a) ? 'later' : a.kind) === kind).sort((a, b) => (kind === 'later' ? a.start - b.start : 0)).map((a, i) => ({
+    kind, title: say(title), items: items.filter((a) => (later(a) ? 'later' : a.kind) === kind).sort((a, b) => (kind === 'later' ? a.start - b.start : 0)).map((a, i) => ({
       key: `${kind}${a.id}${i}`, title: a.title, text: a.text || '', url: a.url || '',
-      sub: joined(a.routes.length > 0 && `${a.routes.length > 1 ? 'Járatok' : 'Járat'}: ${a.routes.slice(0, 20).join(', ')}`, later(a) && `Kezdete: ${dateFmt.format(a.start * 1000)}`),
+      sub: joined(a.routes.length > 0 && say(a.routes.length > 1 ? 'Járatok: {}' : 'Járat: {}', a.routes.slice(0, 20).join(', ')), later(a) && say('Kezdete: {}', dateFmt.format(a.start * 1000))),
       trips: a.trips.slice(0, 4).map((t) => ({ id: t.id, text: `${t.name} → ${t.to}` })) })),
   })).filter((g) => g.items.length) };
 }
@@ -303,7 +329,7 @@ function stats() {
   const modes = Object.keys(MODES).map((m) => {
     const l = all.filter((v) => v.mode === m), late = l.filter((v) => v.delay != null), speeds = l.map(speedOf).filter((s) => s > 0), mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
     return { badge: modeBadge(m), count: num(l.length), share: share(late),
-      sub: joined(late.length && `átl. késés ${num(mean(late.map((v) => v.delay)) / 60, 1)} perc`, speeds.length && `${Math.round(mean(speeds))} km/h`) || 'helye a menetrendből', any: l.length > 0 };
+      sub: joined(late.length && say('átl. késés {} perc', num(mean(late.map((v) => v.delay)) / 60, 1)), speeds.length && `${Math.round(mean(speeds))} km/h`) || say('helye a menetrendből'), any: l.length > 0 };
   }).filter((m) => m.any);
   const reasons = {};
   for (const v of real) if (v.reason) reasons[v.reason] = (reasons[v.reason] || 0) + 1;
@@ -333,18 +359,18 @@ async function board({ id, fresh }) {
     if (b.lat != null) focus(b.lat, b.lon, 14.5);
     schedule();
   }
-  return { name: b.name, alerts: b.alerts.map(alertOf), rows: b.rows.map((r, i) => ({
-    key: `${r.tripId}${r.sched}${i}`, id: r.tripId, day: r.day || '', badge: badge(r), title: r.to, flag: r.cancelled ? 'nem közlekedik' : r.replacement ? 'pótlóbusz' : '',
-    sub: joined(r.name !== r.line && r.name, !r.live && !r.cancelled && 'menetrend szerint', r.reason), delay: r.live && !r.cancelled ? delayOf(r.real - r.sched) : null, ...times(r.sched, r.cancelled ? null : r.real), platform: r.platform || '' })) };
+  return { name: b.name, alerts: [...keptNote(b), ...b.alerts.map(alertOf)], rows: b.rows.map((r, i) => ({
+    key: `${r.tripId}${r.sched}${i}`, id: r.tripId, day: r.day || '', badge: badge(r), title: r.to, flag: r.cancelled ? say('nem közlekedik') : r.replacement ? say('pótlóbusz') : '',
+    sub: joined(r.name !== r.line && r.name, !r.live && !r.cancelled && say('menetrend szerint'), r.reason), delay: r.live && !r.cancelled ? delayOf(r.real - r.sched) : null, ...times(r.sched, r.cancelled ? null : r.real), platform: r.platform || '' })) };
 }
 
 // ---- Route planner
 /** Where the vehicle of a leg is right now, seen from the stop where you would board it. */
 function whereabouts(l) {
   const v = byTrip.get(l.tripId);
-  if (!v) return l.start > now() ? 'Még nem látszik a térképen' : 'Nem küld élő helyzetet';
-  if (v.estimated === 'timetable') return `Most (menetrend szerint): ${v.next} felé`;
-  return `Most: ${v.atStop || `${v.next || v.to} felé`}${l.start > now() ? `, ${km(metres([v.lat, v.lon], [l.from.lat, l.from.lon]))} légvonalban a felszállástól` : ''}`;
+  if (!v) return l.start > now() ? say('Még nem látszik a térképen') : say('Nem küld élő helyzetet');
+  if (v.estimated === 'timetable') return say('Most (menetrend szerint): {} felé', v.next);
+  return (v.atStop ? say('Most: {}', v.atStop) : say('Most: {} felé', v.next || v.to)) + (l.start > now() ? say(', {} légvonalban a felszállástól', km(metres([v.lat, v.lon], [l.from.lat, l.from.lon]))) : '');
 }
 const idOf = (i) => i.legs.map((l) => l.tripId || '').join('|');
 function drawPlan(fresh) {
@@ -358,19 +384,20 @@ function drawPlan(fresh) {
 }
 const journeyOf = (i) => {
   const rides = i.legs.filter((l) => l.transit).length;
-  return { key: idOf(i), time: `${hm(i.legs[0].start)} – ${hm(i.legs.at(-1).end)}`, duration: mins(i.duration), changes: rides > 1 ? `${rides - 1} átszállás` : 'közvetlen',
+  return { key: idOf(i), time: `${hm(i.legs[0].start)} – ${hm(i.legs.at(-1).end)}`, duration: mins(i.duration), changes: rides > 2 ? say('{} átszállás', rides - 1) : rides > 1 ? say('1 átszállás') : say('közvetlen'),
     legs: i.legs.filter((l) => l.transit || l.distance > 60).map((l, k) => (l.transit ? {
       key: `${k}${l.tripId}`, id: l.tripId, day: l.day || '', badge: badge(l), start: hm(l.start), end: hm(l.end), from: l.from.name, to: l.to.name, fromPlatform: l.from.platform || '', toPlatform: l.to.platform || '',
-      sub: joined(l.name !== l.line && l.name, `${l.dest} felé`), delay: l.cancelled ? { text: 'nem közlekedik', tone: 'late' } : l.live ? delayOf(l.start - l.schedStart) : { text: 'menetrend szerint', tone: 'plain' },
-      flag: l.replacement ? 'pótlóbusz' : '', where: whereabouts(l) } : { key: `${k}walk`, id: '', walk: `Séta ${km(l.distance)}, ${Math.max(1, Math.round((l.end - l.start) / 60))} perc` })) };
+      sub: joined(l.name !== l.line && l.name, say('{} felé', l.dest)), delay: l.cancelled ? { text: say('nem közlekedik'), tone: 'late' } : l.live ? delayOf(l.start - l.schedStart) : { text: say('menetrend szerint'), tone: 'plain' },
+      flag: l.replacement ? say('pótlóbusz') : '', where: whereabouts(l) } : { key: `${k}walk`, id: '', walk: say('Séta {}, {} perc', km(l.distance), Math.max(1, Math.round((l.end - l.start) / 60))) })) };
 };
 async function plan({ from, to, at, direct }) {
   const found = await get('plan', { from: `${from.lat},${from.lon}`, to: `${to.lat},${to.lon}`, at });
-  const ok = (i) => !direct || i.legs.filter((l) => l.transit).length === 1, items = found.items.filter(ok), underway = found.underway.filter(ok);
+  // Of a kept answer only what has not left yet is of use.
+  const ok = (i) => (!direct || i.legs.filter((l) => l.transit).length === 1) && (!found.saved || i.legs.at(-1).end > now()), items = found.items.filter(ok), underway = found.underway.filter(ok);
   lastPlan = { every: [...items, ...underway], ends: [from, to] };
   if (planned) onMap({ key: planned.chosen && idOf(planned.chosen) }); // Keeps what is on the map up to date.
   const seen = new Set(lastPlan.every.flatMap((i) => i.legs.map((l) => l.tripId)).filter((id) => byTrip.has(id))).size;
-  return { items: items.map(journeyOf), underway: underway.map(journeyOf), hint: `${seen} odavezető jármű van most úton.`, empty: direct ? 'Nincs közvetlen járat a következő órákban. Kapcsold ki a szűrőt az átszállásos utakért.' : 'Nem találtam járatot erre az útra.' };
+  return { items: items.map(journeyOf), underway: underway.map(journeyOf), hint: joined(...keptNote(found).map((n) => n.title), say('{} odavezető jármű van most úton.', seen)), empty: found.saved ? say('Nincs internet, és a mentett utak már elmentek.') : direct ? say('Nincs közvetlen járat a következő órákban. Kapcsold ki a szűrőt az átszállásos utakért.') : say('Nem találtam járatot erre az útra.') };
 }
 let lastPlan = null;
 /** Leaves only the vehicles on the map that take you there. */
@@ -400,8 +427,14 @@ function pathOf(t) {
 /** Says plainly when the stop data and the position do not match, and which of the two is the better guide. */
 function clashOf(v, clash) {
   const far = km(clash.gap), old = now() - v.ts > OLD;
-  const says = { at: `A megállóadat szerint itt áll: ${clash.stop}. A GPS szerint ettől ${far}-re van.`, behind: `A megállóadat szerint már elhagyta ezt a megállót: ${clash.stop}. A GPS szerint még ${far}-re van előtte.`, ahead: `A megállóadat szerint ez a következő megálló: ${clash.stop}. A GPS szerint már ${far}-rel túlment rajta.` }[clash.kind];
-  return { title: 'A GPS és a megállóadat eltér', url: '', tone: 'warn', text: `${says} ${v.estimated ? 'A helyzet is csak becslés, ezért egyik sem biztos.' : old ? 'A GPS-helyzet régi, ezért inkább a megállóadat a jó támpont.' : 'A GPS-helyzet friss, ezért inkább annak higgy.'}` };
+  const says = { at: 'A megállóadat szerint itt áll: {}. A GPS szerint ettől {}-re van.', behind: 'A megállóadat szerint már elhagyta ezt a megállót: {}. A GPS szerint még {}-re van előtte.', ahead: 'A megállóadat szerint ez a következő megálló: {}. A GPS szerint már {}-rel túlment rajta.' }[clash.kind];
+  const trust = v.estimated ? 'A helyzet is csak becslés, ezért egyik sem biztos.' : old ? 'A GPS-helyzet régi, ezért inkább a megállóadat a jó támpont.' : 'A GPS-helyzet friss, ezért inkább annak higgy.';
+  return { title: say('A GPS és a megállóadat eltér'), url: '', tone: 'warn', text: `${say(says, clash.stop, far)} ${say(trust)}` };
+}
+/** What the map alone knows of a trip, for when its timetable can neither be asked for nor is kept on the phone. */
+function outline(v, id, error) {
+  if (!feedStatus.offline || v?.tripId !== id) throw error;
+  return { ...v, id, from: '', services: [], shape: [], stops: [], alerts: [{ title: say('Offline mód: ennek a járatnak nincs mentett menetrendje, csak az utolsó ismert helyzete látszik.') }] };
 }
 async function trip({ id, day, vehicle, fresh }) {
   if (fresh) {
@@ -410,7 +443,7 @@ async function trip({ id, day, vehicle, fresh }) {
     schedule();
   }
   const mine = open;
-  const [t, track] = await Promise.all([get('trip', { id, day }), vehicle ? get('track', { id: vehicle }) : []]);
+  const [t, track] = await Promise.all([get('trip', { id, day }).catch((e) => outline(vehicles.get(vehicle) || byTrip.get(id), id, e)), vehicle ? get('track', { id: vehicle }) : []]);
   // Once it has gone on to its next trip, the vehicle no longer belongs to this one.
   const same = vehicles.get(vehicle), veh = same && (same.tripId === id || focused?.id === same.id) ? same : byTrip.get(id);
   const best = (s) => s.rd ?? s.ra ?? s.sd ?? s.sa;
@@ -422,7 +455,7 @@ async function trip({ id, day, vehicle, fresh }) {
   const here = veh && next && total ? project(pts, cum, [veh.lat, veh.lon], dist[Math.max(0, nextI - 1)]) : null;
   const onRoute = here && here.off < 400 && here.at <= dist[nextI] + 50;
   const clash = veh?.ts && !t.cancelled && veh.tripId === t.id ? disagreement(veh, { line: pts, cum, stops: t.stops, dist, about: nextI }) : null;
-  const info = { line: pts, from: dist[Math.max(0, nextI - 1)] || 0, next: nextI >= 0 ? dist[nextI] : null, nextI };
+  const info = { line: pts, from: dist[Math.max(0, nextI - 1)] || 0, halts: dist, nextI };
   // The map may have moved on to something else while the answer was on its way.
   if (open && open === mine && open.id === id) {
     current = { t, veh, info };
@@ -432,36 +465,36 @@ async function trip({ id, day, vehicle, fresh }) {
       if (focused.route !== t.id) {
         // The focus has come along to the vehicle's next trip.
         focused.route = t.id; focused.path = railOf(info);
-        if (focused.flat) { focused.rail = railOf(info); showAlone(focused); } else focus3d.reroute({ vehicle: veh, color: colorOf(veh), ink: ink(colorOf(veh)), stops: t.stops, ...info });
-      } else if (!focused.flat) focus3d.update(veh, info.next);
+        if (focused.flat) { focused.drive = driveOf(info); showAlone(focused); } else focus3d.reroute({ vehicle: veh, color: colorOf(veh), ink: ink(colorOf(veh)), stops: t.stops, ...info });
+      } else if (!focused.flat) focus3d.update(veh);
       if (focused.flat) showSigns(t, nextI);
     }
   }
   const first = t.stops[0], last = t.stops.at(-1), start = first?.sd ?? first?.sa, end = last?.sa ?? last?.sd, arrival = last?.ra ?? end;
   const recent = track.filter((p) => p[0] > now() - 300), peak = Math.max(0, ...track.map((p) => p[3] ?? 0));
   const mean = recent.length > 2 ? recent.reduce((s, p) => s + (p[3] ?? 0), 0) / recent.length : null;
-  const seats = { EMPTY: 'üres', MANY_SEATS_AVAILABLE: 'sok a szabad hely', FEW_SEATS_AVAILABLE: 'kevés a szabad hely', STANDING_ROOM_ONLY: 'csak állóhely', CRUSHED_STANDING_ROOM_ONLY: 'zsúfolt', FULL: 'tele' }[t.occupancy];
+  const seats = { EMPTY: say('üres'), MANY_SEATS_AVAILABLE: say('sok a szabad hely'), FEW_SEATS_AVAILABLE: say('kevés a szabad hely'), STANDING_ROOM_ONLY: say('csak állóhely'), CRUSHED_STANDING_ROOM_ONLY: say('zsúfolt'), FULL: say('tele') }[t.occupancy];
   const done = onRoute ? here.at / total : start && end ? (now() - start) / (end - start) : 0, late = delay == null ? null : Math.trunc(delay / 60);
   const facts = [
-    next && nextI > 0 && ['Következő megálló', `${next.name}, ${hm(real ?? planTime)}${onRoute ? `, még ${km(Math.max(0, dist[nextI] - here.at))}` : ''}`],
-    next && ['Végállomás', `${hm(arrival)}, még ${mins(arrival - now())}${onRoute ? ` és ${km(total - here.at)}` : ''}`],
-    total > 0 && end > start && ['Teljes út', `${km(total)}, ${mins(end - start)}, átlag ${Math.round((total / (end - start)) * 3.6)} km/h`],
-    veh?.calcSpeed != null && ['Számított sebesség', `${veh.calcSpeed} km/h az utolsó két helyzetből`],
-    mean != null && ['Elmúlt 5 perc', `átlag ${Math.round(mean)} km/h`], peak > 0 && ['Legnagyobb mért', `${peak} km/h, amióta figyeled`],
+    next && nextI > 0 && ['Következő megálló', listed(`${next.name}, ${hm(real ?? planTime)}`, onRoute && say('még {}', km(Math.max(0, dist[nextI] - here.at))))],
+    next && ['Végállomás', listed(hm(arrival), say('még {}', mins(arrival - now())), onRoute && km(total - here.at))],
+    total > 0 && end > start && ['Teljes út', say('{}, {}, átlag {} km/h', km(total), mins(end - start), Math.round((total / (end - start)) * 3.6))],
+    veh?.calcSpeed != null && ['Számított sebesség', say('{} km/h az utolsó két helyzetből', veh.calcSpeed)],
+    mean != null && ['Elmúlt 5 perc', say('átlag {} km/h', Math.round(mean))], peak > 0 && ['Legnagyobb mért', say('{} km/h, amióta figyeled', peak)],
     veh && ['Jármű', [veh.model, veh.plate].filter(Boolean).join(', ')], ['Üzemeltető', t.operator], ['Vonal', t.desc], ['Zsúfoltság', seats],
-    ['Szolgáltatások', [...t.services, t.wheelchair && 'akadálymentes', t.bikes && 'kerékpár vihető'].filter(Boolean).join(', ')],
-  ].filter((f) => f && f[1]).map(([name, value]) => ({ name, value }));
-  const word = t.mode === 'train' || t.mode === 'hev' ? 'vágány' : 'állás';
+    ['Szolgáltatások', [...t.services, t.wheelchair && say('akadálymentes'), t.bikes && say('kerékpár vihető')].filter(Boolean).join(', ')],
+  ].filter((f) => f && f[1]).map(([name, value]) => ({ name: say(name), value }));
+  const word = t.mode === 'train' || t.mode === 'hev' ? '{}. vágány' : '{}. állás';
   return {
-    id: t.id, vehicle: veh?.id || '', badge: badge(t), kind: t.name && t.name !== t.line ? t.name : MODES[t.mode][0], from: t.from, to: t.to, replacement: t.replacement, cancelled: t.cancelled,
+    id: t.id, vehicle: veh?.id || '', badge: badge(t), kind: t.name && t.name !== t.line ? t.name : modeName(t.mode), from: t.from, to: t.to, replacement: t.replacement, cancelled: t.cancelled,
     big: t.cancelled ? [] : [
-      { value: late == null ? '–' : late >= 1 ? `+${late}` : late <= -2 ? `${late}` : '0', name: late == null ? 'nincs késési adat' : late >= 1 ? 'perc késés' : late <= -2 ? 'perc, siet' : 'pontos', tone: late >= 5 ? 'late' : late >= 1 ? 'warn' : late == null ? 'plain' : 'ok' },
-      { value: veh && speedOf(veh) != null ? `${speedOf(veh)}` : '–', name: 'km/h', tone: 'plain' }, { value: hm(arrival), name: next ? 'érkezés' : 'megérkezett', tone: 'plain' }],
+      { value: late == null ? '–' : late >= 1 ? `+${late}` : late <= -2 ? `${late}` : '0', name: say(late == null ? 'nincs késési adat' : late >= 1 ? 'perc késés' : late <= -2 ? 'perc, siet' : 'pontos'), tone: late >= 5 ? 'late' : late >= 1 ? 'warn' : late == null ? 'plain' : 'ok' },
+      { value: veh && speedOf(veh) != null ? `${speedOf(veh)}` : '–', name: 'km/h', tone: 'plain' }, ...(last ? [{ value: hm(arrival), name: say(next ? 'érkezés' : 'megérkezett'), tone: 'plain' }] : [])],
     done: t.cancelled ? 0 : Math.max(0, Math.min(1, done || 0)), live: !!veh, deep: !!veh && pts.length > 1,
-    ts: veh?.ts && veh.estimated !== 'timetable' ? veh.ts : 0, age: !veh ? (t.cancelled ? '' : 'Ez a járat most nem küld élő helyzetet.') : veh.estimated === 'timetable' || !veh.ts ? 'Menetrendből számított hely, nem élő mérés' : veh.estimated ? 'Becsült helyzet' : 'GPS-helyzet',
-    atStop: (!clash && veh?.atStop) || '', alerts: [clash && clashOf(veh, clash), ...t.alerts.map(alertOf)].filter(Boolean), facts,
+    ts: veh?.ts && veh.estimated !== 'timetable' ? veh.ts : 0, age: !veh ? (t.cancelled ? '' : say('Ez a járat most nem küld élő helyzetet.')) : say(veh.estimated === 'timetable' || !veh.ts ? 'Menetrendből számított hely, nem élő mérés' : veh.estimated ? 'Becsült helyzet' : 'GPS-helyzet'),
+    atStop: (!clash && veh?.atStop) || '', alerts: [...keptNote(t), clash && clashOf(veh, clash), ...t.alerts.map(alertOf)].filter(Boolean), facts,
     stops: t.stops.map((s, i) => ({ key: `${i}`, id: s.id || '', name: s.name, ...(i === t.stops.length - 1 ? times(s.sa ?? s.sd, s.ra ?? s.rd) : times(s.sd ?? s.sa, s.rd ?? s.ra)),
-      past: nextI < 0 || i < nextI, next: i === nextI, gone: !!s.cancelled, platform: s.platform ? `${s.platform}. ${word}` : '' })),
+      past: nextI < 0 || i < nextI, next: i === nextI, gone: !!s.cancelled, platform: s.platform ? say(word, s.platform) : '' })),
   };
 }
 function drawTrip(t, pts, veh, fresh) {
@@ -475,7 +508,7 @@ function drawTrip(t, pts, veh, fresh) {
 }
 async function setFocus({ mode }) {
   if (!mode) return closeFocus(), {};
-  if (!current?.veh) throw new Error('Ez a járat most nem küld élő helyzetet.');
+  if (!current?.veh) throw new Error(say('Ez a járat most nem küld élő helyzetet.'));
   const { t, veh, info } = current;
   if (mode === 'flat') openFlat(veh, t, info); else await openDeep(veh, t, info);
   return {};
@@ -483,6 +516,8 @@ async function setFocus({ mode }) {
 
 let me = null;
 const commands = {
+  /** Another language: whatever is on screen is asked for again by the apps, the map puts its own words right. */
+  language({ name }) { speak(name); told = ''; showStatus(); if (focused?.flat && current) showSigns(current.t, current.info.nextI); return {}; },
   list, alerts, stats, places, search, board, trip, plan, onMap, endPlan, focus: setFocus,
   /** The sheet is closed: the map shows everything again, or the planned journey. */
   clear() { closeFocus(); open = current = null; planned ? drawPlan(false) : setRoute([]); schedule(); return {}; },
@@ -508,7 +543,7 @@ const commands = {
 window.TT = {
   /** Runs a command and sends its result back under the same number. */
   async ask(n, name, args) {
-    try { post({ type: 'reply', n, data: await commands[name](args || {}) }); } catch (e) { post({ type: 'reply', n, error: e.message || 'Belső hiba történt' }); }
+    try { post({ type: 'reply', n, data: await commands[name](args || {}) }); } catch (e) { post({ type: 'reply', n, error: e.message || say('Belső hiba történt') }); }
   },
 };
 
@@ -516,8 +551,11 @@ window.TT = {
 let asleep = false, fresh = true, timer = 0, told = '';
 function showStatus() {
   const age = feedStatus.updated ? Math.round((Date.now() - feedStatus.updated) / 1000) : 0;
-  const text = vehicles.size ? `${num(vehicles.size)} jármű élőben` : feedStatus.error ? 'Nincs élő adat' : 'Betöltés…';
-  const status = { type: 'status', text, note: feedStatus.error ? `${feedStatus.error}.${vehicles.size ? ' A térkép az utolsó ismert helyzetet mutatja.' : ''}` : age > 60 ? `${Math.round(age / 60)} perce nem jött új adat.` : '' };
+  const count = num(vehicles.size), offline = !!feedStatus.offline;
+  const text = offline ? (vehicles.size ? say('Offline mód · {} jármű', count) : say('Offline mód')) : feedStatus.error ? (vehicles.size ? say('{} jármű, nem friss', count) : say('Nincs élő adat')) : vehicles.size ? say('{} jármű élőben', count) : say('Betöltés…');
+  const since = vehicles.size && feedStatus.updated ? say('Az utolsó ismert helyzet látszik: {}.', when(feedStatus.updated / 1000)) : '';
+  const note = offline ? `${say('Offline mód: nincs internet.')} ${since || say('Még nincs mentett adat.')}` : feedStatus.error ? `${said(feedStatus.error)}. ${since}`.trim() : age > 60 ? say('{} perce nem jött új adat.', Math.round(age / 60)) : '';
+  const status = { type: 'status', text, note, offline };
   const key = JSON.stringify(status);
   if (key !== told) { told = key; post(status); }
 }
@@ -545,7 +583,7 @@ async function listen() {
     const events = await get('events', fresh ? { fresh: 1 } : {});
     fresh = false;
     for (const [name, data] of events) {
-      if (name === 'status') feedStatus = data;
+      if (name === 'status') { if (feedStatus.error && !data.error && data.updated) mend(); feedStatus = data; }
       else {
         // After a pause, everything starts from the new picture.
         if (name === 'snapshot') { vehicles.clear(); byNumber.clear(); byTrip.clear(); }

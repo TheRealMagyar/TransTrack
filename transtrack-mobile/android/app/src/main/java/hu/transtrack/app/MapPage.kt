@@ -46,8 +46,10 @@ data class Focus(val mode: String = "", val following: Boolean = true, val loadi
 /** The page that draws the map and works out the data; the native screens ask it by name. */
 @SuppressLint("SetJavaScriptEnabled")
 class MapPage(private val activity: Activity, private val scope: CoroutineScope) {
-    var status by mutableStateOf("Kapcsolódás…"); private set
+    var status by mutableStateOf(say("Kapcsolódás…")); private set
     var note by mutableStateOf(""); private set
+    /** What is on screen comes from the phone's own storage. */
+    var offline by mutableStateOf(false); private set
     var focus by mutableStateOf(Focus()); private set
     var onVehicle: (id: String, day: String, vehicle: String) -> Unit = { _, _, _ -> }
     var onStop: (String) -> Unit = {}
@@ -70,7 +72,7 @@ class MapPage(private val activity: Activity, private val scope: CoroutineScope)
         overScrollMode = WebView.OVER_SCROLL_NEVER
         addJavascriptInterface(Host(), "TTHost")
         webViewClient = Client()
-        loadUrl("https://$HOST/index.html")
+        loadUrl("https://$HOST/index.html?lang=${Words.lang}")
     }
 
     /** Runs one of the commands at the end of web/app.js. */
@@ -81,7 +83,7 @@ class MapPage(private val activity: Activity, private val scope: CoroutineScope)
         web.evaluateJavascript("TT.ask($n, '$name', $args); 0", null)
         try {
             val r = reply.await()
-            return r.o("data") ?: throw Exception(r.s("error").ifEmpty { "Belső hiba történt" })
+            return r.o("data") ?: throw Exception(r.s("error").ifEmpty { say("Belső hiba történt") })
         } finally { waiting.remove(n) }
     }
     fun tell(name: String, args: JSONObject = JSONObject()) { scope.launch { runCatching { ask(name, args) } } }
@@ -105,7 +107,7 @@ class MapPage(private val activity: Activity, private val scope: CoroutineScope)
     private fun receive(m: JSONObject) {
         when (m.s("type")) {
             "reply" -> waiting[m.optInt("n")]?.complete(m)
-            "status" -> { status = m.s("text"); note = m.s("note") }
+            "status" -> { status = m.s("text"); note = m.s("note"); offline = m.b("offline") }
             "focus" -> focus = Focus(m.s("mode"), m.b("following"), m.b("loading"))
             "vehicle" -> onVehicle(m.s("id"), m.s("day"), m.s("vehicle"))
             "stop" -> onStop(m.s("id"))

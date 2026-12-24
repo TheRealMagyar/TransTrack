@@ -42,13 +42,17 @@ private val TABS = listOf(Triple(Screen.Map, "Térkép", R.drawable.i_list), Tri
         }
     }
     Scaffold(snackbarHost = { SnackbarHost(messages) }, contentWindowInsets = WindowInsets(0), bottomBar = {
-        NavigationBar { for ((screen, name, icon) in TABS) NavigationBarItem(app.screen == screen, { app.screen = screen }, { Glyph(icon) }, label = { Text(name) }) }
+        NavigationBar { for ((screen, name, icon) in TABS) NavigationBarItem(app.screen == screen, { app.screen = screen }, { Glyph(icon) }, label = { Text(say(name)) }) }
     }) { bars ->
         Box(Modifier.padding(bars).consumeWindowInsets(bars).fillMaxSize()) {
             // The map stays alive under the other screens, so it is never loaded twice.
             MapScreen(app)
             if (app.screen != Screen.Map) Surface(Modifier.fillMaxSize()) {
-                when (app.screen) { Screen.Plan -> PlanScreen(app); Screen.Alerts -> AlertsScreen(app); Screen.Stats -> StatsScreen(app); Screen.Search -> SearchScreen(app); Screen.Map -> {} }
+                Column {
+                    Box(Modifier.weight(1f)) { when (app.screen) { Screen.Plan -> PlanScreen(app); Screen.Alerts -> AlertsScreen(app); Screen.Stats -> StatsScreen(app); Screen.Search -> SearchScreen(app); Screen.Map -> {} } }
+                    // On the map its own note says this.
+                    if (app.page.offline) Surface(Modifier.fillMaxWidth(), color = colors.errorContainer) { Text(app.page.note, Modifier.padding(18.dp, 9.dp), style = type.bodyMedium, fontWeight = FontWeight.Medium) }
+                }
             }
         }
     }
@@ -88,7 +92,7 @@ private val TABS = listOf(Triple(Screen.Map, "Térkép", R.drawable.i_list), Tri
             }
             if (!open) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 LiveBar(app, Modifier.weight(1f))
-                FloatingActionButton({ app.scope.launch { app.whereAmI()?.let { page.tell("show", json("lat" to it.latitude, "lon" to it.longitude, "zoom" to 14.5)) } } }) { if (app.locating) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp) else Glyph(R.drawable.i_here, "Saját helyem") }
+                FloatingActionButton({ app.scope.launch { app.whereAmI()?.let { page.tell("show", json("lat" to it.latitude, "lon" to it.longitude, "zoom" to 14.5)) } } }) { if (app.locating) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp) else Glyph(R.drawable.i_here, say("Saját helyem")) }
             }
         }
     }
@@ -100,10 +104,10 @@ private val TABS = listOf(Triple(Screen.Map, "Térkép", R.drawable.i_list), Tri
         val journey = app.journey
         if (journey != null) {
             Glyph(R.drawable.i_plan, tint = colors.primary); Text(journey, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            IconButton(app::endJourney) { Glyph(R.drawable.i_close, "Minden jármű újra") }
+            IconButton(app::endJourney) { Glyph(R.drawable.i_close, say("Minden jármű újra")) }
         } else {
             Box(Modifier.size(10.dp).clip(CircleShape).background(tone(if (app.page.note.isEmpty()) "ok" else "warn"))); Text(app.page.status, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-            Glyph(R.drawable.i_right, "Járművek listája", Modifier.padding(12.dp), soft)
+            Glyph(R.drawable.i_right, say("Járművek listája"), Modifier.padding(12.dp), soft)
         }
     }
 }
@@ -111,7 +115,7 @@ private val TABS = listOf(Triple(Screen.Map, "Térkép", R.drawable.i_list), Tri
 /** Which kinds of vehicle are on the map. */
 @Composable private fun Chips(app: AppState) {
     var modes by remember { mutableStateOf(emptyList<JSONObject>()) }
-    LaunchedEffect(Unit) { runCatching { modes = app.page.ask("modes").list("modes") } }
+    LaunchedEffect(Words.lang) { runCatching { modes = app.page.ask("modes").list("modes") } }
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp)) {
         for (m in modes) {
             val badge = m.o("badge") ?: continue; val on = m.b("on")
@@ -124,31 +128,31 @@ private val TABS = listOf(Triple(Screen.Map, "Térkép", R.drawable.i_list), Tri
 
 @Composable private fun FocusBar(app: AppState) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
     val focus = app.page.focus
-    if (focus.loading) Surface(shape = CircleShape, shadowElevation = 3.dp) { Row(Modifier.height(48.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp); Text("3D nézet betöltése…", style = type.labelLarge) } }
-    else if (!focus.following) Button({ app.page.tell("refollow") }, elevation = ButtonDefaults.elevatedButtonElevation()) { Glyph(R.drawable.i_here, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Vissza a járműhöz") }
+    if (focus.loading) Surface(shape = CircleShape, shadowElevation = 3.dp) { Row(Modifier.height(48.dp).padding(horizontal = 18.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp); Text(say("3D nézet betöltése…"), style = type.labelLarge) } }
+    else if (!focus.following) Button({ app.page.tell("refollow") }, elevation = ButtonDefaults.elevatedButtonElevation()) { Glyph(R.drawable.i_here, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(say("Vissza a járműhöz")) }
     else Spacer(Modifier)
-    Surface({ app.focus("") }, Modifier.size(48.dp), shape = CircleShape, shadowElevation = 3.dp) { Box(contentAlignment = Alignment.Center) { Glyph(R.drawable.i_close, "Kilépés a fókuszból") } }
+    Surface({ app.focus("") }, Modifier.size(48.dp), shape = CircleShape, shadowElevation = 3.dp) { Box(contentAlignment = Alignment.Center) { Glyph(R.drawable.i_close, say("Kilépés a fókuszból")) } }
 }
 
 // ---- The pages of the sheet
 
 @Composable private fun Header(app: AppState, content: @Composable ColumnScope.() -> Unit) = Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
-    if (app.stack.size > 1) FilledTonalIconButton(app::back) { Glyph(R.drawable.i_back, "Vissza") }
+    if (app.stack.size > 1) FilledTonalIconButton(app::back) { Glyph(R.drawable.i_back, say("Vissza")) }
     Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp), content = content)
-    IconButton(app::close) { Glyph(R.drawable.i_close, "Bezárás") }
+    IconButton(app::close) { Glyph(R.drawable.i_close, say("Bezárás")) }
 }
 
 @Composable private fun VehiclesPage(app: AppState, list: JSONObject) = Column {
-    Header(app) { Text("A térképen", style = type.headlineSmall, fontWeight = FontWeight.Bold); Small("${list.optInt("total")} jármű, a legnagyobb késéssel elöl") }
+    Header(app) { Text(say("A térképen"), style = type.headlineSmall, fontWeight = FontWeight.Bold); Small(say("{} jármű, a legnagyobb késéssel elöl", list.optInt("total"))) }
     LazyColumn { items(list.list("rows"), { it.s("key") }) { VehicleRow(app, it); HorizontalDivider(Modifier.padding(start = 77.dp)) }; if (list.s("note").isNotEmpty()) item { Empty(list.s("note")) } }
 }
 
 @Composable private fun BoardPage(app: AppState, board: JSONObject) = Column {
-    Header(app) { Text(board.s("name"), style = type.headlineSmall, fontWeight = FontWeight.Bold); Small("Következő indulások") }
+    Header(app) { Text(board.s("name"), style = type.headlineSmall, fontWeight = FontWeight.Bold); Small(say("Következő indulások")) }
     LazyColumn {
         items(board.list("alerts")) { Notice(it, Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) }
         items(board.list("rows"), { it.s("key") }) { VehicleRow(app, it); HorizontalDivider(Modifier.padding(start = 77.dp)) }
-        if (board.list("rows").isEmpty()) item { Empty("A következő órákban nincs indulás.") }
+        if (board.list("rows").isEmpty()) item { Empty(say("A következő órákban nincs indulás.")) }
     }
 }
 
@@ -158,17 +162,17 @@ private val TABS = listOf(Triple(Screen.Map, "Térkép", R.drawable.i_list), Tri
         Header(app) {
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) { LineBadge(badge); Small(trip.s("kind"), lines = 1) }
             Text(trip.s("to"), style = type.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 2)
-            if (trip.s("from").isNotEmpty()) Small("Innen: ${trip.s("from")}", lines = 1)
-            if (trip.b("replacement")) Flag("Pótlóbusz")
-            if (trip.b("cancelled")) Flag("Nem közlekedik")
+            if (trip.s("from").isNotEmpty()) Small(say("Innen: {}", trip.s("from")), lines = 1)
+            if (trip.b("replacement")) Flag(say("Pótlóbusz"))
+            if (trip.b("cancelled")) Flag(say("Nem közlekedik"))
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 18.dp), Arrangement.spacedBy(14.dp)) {
                     if (trip.list("big").isNotEmpty()) Row { for (b in trip.list("big")) Column(Modifier.weight(1f)) { Text(b.s("value"), color = tone(b.s("tone")), style = type.headlineMedium, fontWeight = FontWeight.ExtraBold); Small(b.s("name")) } }
-                    if (trip.b("live")) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { FocusButton(app, "flat", "Fókusz", R.drawable.i_here, Modifier.weight(1f)); if (trip.b("deep")) FocusButton(app, "deep", "3D", R.drawable.i_cube, Modifier.weight(1f)) }
+                    if (trip.b("live")) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { FocusButton(app, "flat", say("Fókusz"), R.drawable.i_here, Modifier.weight(1f)); if (trip.b("deep")) FocusButton(app, "deep", "3D", R.drawable.i_cube, Modifier.weight(1f)) }
                     if (!trip.b("cancelled")) LinearProgressIndicator({ trip.optDouble("done", 0.0).toFloat() }, Modifier.fillMaxWidth(), color = color, trackColor = colors.surfaceVariant)
-                    Column { if (trip.s("age").isNotEmpty()) Age(trip.s("age"), trip.optLong("ts")); if (trip.s("atStop").isNotEmpty()) Text("Megállóban: ${trip.s("atStop")}", style = type.bodyMedium) }
+                    Column { if (trip.s("age").isNotEmpty()) Age(trip.s("age"), trip.optLong("ts")); if (trip.s("atStop").isNotEmpty()) Text(say("Megállóban: {}", trip.s("atStop")), style = type.bodyMedium) }
                     for (a in trip.list("alerts")) Notice(a)
                     Spacer(Modifier)
                 }
@@ -194,7 +198,7 @@ private val TABS = listOf(Triple(Screen.Map, "Térkép", R.drawable.i_list), Tri
             drawCircle(if (past) pale else color, 7.dp.toPx()); if (!next) drawCircle(ground, 4.dp.toPx())
         })
         Text(s.s("name"), Modifier.weight(1f).heightIn(min = 48.dp).wrapContentHeight(), color = ink, fontWeight = if (next) FontWeight.Bold else null, textDecoration = if (s.b("gone")) TextDecoration.LineThrough else null)
-        if (s.b("gone") && !off) Flag("kimarad")
+        if (s.b("gone") && !off) Flag(say("kimarad"))
         if (s.s("platform").isNotEmpty()) Text(s.s("platform"), color = soft, style = type.labelLarge)
     }
 }
@@ -204,5 +208,5 @@ private val TABS = listOf(Triple(Screen.Map, "Térkép", R.drawable.i_list), Tri
     if (ts == 0L) return Small(text)
     val now by produceState(System.currentTimeMillis() / 1000) { while (true) { delay(1000); value = System.currentTimeMillis() / 1000 } }
     val s = maxOf(0, now - ts)
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { Small("$text:"); Text(if (s < 120) "$s másodperces" else if (s < 7200) "${s / 60} perces" else "${s / 3600} órás", color = tone(if (s > 60) "warn" else "ok"), style = type.bodyMedium, fontWeight = FontWeight.SemiBold) }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { Small("$text:"); Text(if (s < 120) say("{} másodperces", s) else if (s < 7200) say("{} perces", s / 60) else say("{} órás", s / 3600), color = tone(if (s > 60) "warn" else "ok"), style = type.bodyMedium, fontWeight = FontWeight.SemiBold) }
 }

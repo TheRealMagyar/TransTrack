@@ -17,8 +17,8 @@ struct AlertsScreen: View {
                             }
                         }
                     }
-                }.overlay { if all.groups.isEmpty { ContentUnavailableView("Nincs közzétett zavar", systemImage: "checkmark.circle") } }
-            }.navigationTitle("Zavarok")
+                }.overlay { if all.groups.isEmpty { ContentUnavailableView(say("Nincs közzétett zavar"), systemImage: "checkmark.circle") } }
+            }.navigationTitle(say("Zavarok")).languageMenu()
         }
     }
 }
@@ -29,23 +29,23 @@ struct StatsScreen: View {
             Live<Stats, _>(command: "stats", every: 10) { s in
                 List {
                     Section {
-                        HStack(alignment: .firstTextBaseline) { big(s.total, "jármű úton"); big("\(s.share)%", "5 percen belül pontos") }
+                        HStack(alignment: .firstTextBaseline) { big(s.total, say("jármű úton")); big("\(s.share)%", say("5 percen belül pontos")) }
                     }
                     Section {
                         ForEach(s.modes, id: \.badge.mode) { m in
                             HStack(spacing: 12) {
                                 ModeIcon(badge: m.badge)
-                                VStack(alignment: .leading) { Text(m.badge.text).fontWeight(.semibold); Text(m.sub).font(.footnote).foregroundStyle(.secondary) }
+                                VStack(alignment: .leading) { Text(m.badge.text).fontWeight(.semibold); Text(m.sub).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8) }
                                 Spacer()
-                                VStack(alignment: .trailing) { Text(m.count).fontWeight(.semibold); if m.share >= 0 { Text("\(m.share)% pontos").font(.footnote).foregroundStyle(.secondary) } }
+                                VStack(alignment: .trailing) { Text(m.count).fontWeight(.semibold); if m.share >= 0 { Text(say("{}% pontos", m.share)).font(.footnote).foregroundStyle(.secondary) } }
                             }.monospacedDigit()
                         }
-                    } header: { Text("Járműtípusok") } footer: { Text("Az átlagsebesség csak a mozgó járművekre vonatkozik. A metrók helyét a menetrend adja.") }
-                    if !s.reasons.isEmpty { Section("Miért késnek a vonatok?") { ForEach(s.reasons, id: \.name) { LabeledContent($0.name, value: $0.value) } } }
-                    Section("Leggyorsabb") { ForEach(s.fastest, id: \.key) { RowView(row: $0) } }
-                    Section("Legtöbbet késik") { ForEach(s.latest, id: \.key) { RowView(row: $0) } }
+                    } header: { Text(say("Járműtípusok")) } footer: { Text(say("Az átlagsebesség csak a mozgó járművekre vonatkozik. A metrók helyét a menetrend adja.")) }
+                    if !s.reasons.isEmpty { Section(say("Miért késnek a vonatok?")) { ForEach(s.reasons, id: \.name) { LabeledContent($0.name, value: $0.value) } } }
+                    Section(say("Leggyorsabb")) { ForEach(s.fastest, id: \.key) { RowView(row: $0) } }
+                    Section(say("Legtöbbet késik")) { ForEach(s.latest, id: \.key) { RowView(row: $0) } }
                 }
-            }.navigationTitle("Az ország most")
+            }.navigationTitle(say("Az ország most")).languageMenu()
         }
     }
     private func big(_ value: String, _ name: String) -> some View {
@@ -63,11 +63,11 @@ private struct Results<Content: View>: View {
 
     var body: some View {
         Group {
-            if text.count < 2 { ContentUnavailableView("Állomás, megálló vagy járat", systemImage: "magnifyingglass", description: Text("Írj be legalább két betűt.")) } else if let problem { ContentUnavailableView("Nem sikerült a keresés", systemImage: "wifi.exclamationmark", description: Text(problem)) } else if let found {
-                if found.stops.isEmpty, found.rows?.isEmpty ?? true { ContentUnavailableView.search(text: text) } else { List { content(found) } }
+            if text.count < 2 { ContentUnavailableView(command == "places" ? say("Állomás vagy megálló") : say("Állomás, megálló vagy járat"), systemImage: "magnifyingglass", description: Text(say("Írj be legalább két betűt."))) } else if let problem { ContentUnavailableView(say("Nem sikerült a keresés"), systemImage: "wifi.exclamationmark", description: Text(problem)) } else if let found {
+                if found.stops.isEmpty, found.rows?.isEmpty ?? true { ContentUnavailableView(say("Nincs találat erre: „{}”.", text), systemImage: "magnifyingglass") } else { List { content(found) } }
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .task(id: text) {
+        .task(id: "\(text) \(Words.shared.language)") {
             guard text.count >= 2 else { found = nil; return }
             do {
                 try await Task.sleep(for: .milliseconds(350))
@@ -94,10 +94,10 @@ struct SearchScreen: View {
     var body: some View {
         NavigationStack {
             Results(command: "search", text: text.trimmingCharacters(in: .whitespaces)) { f in
-                let stops = Section("Megállók") { ForEach(f.stops, id: \.id) { s in Button { app.show(.board(id: s.id), over: false) } label: { StopRow(stop: s) }.buttonStyle(.plain) } }
-                let cars = Section("Járművek") { ForEach(f.rows ?? [], id: \.key) { RowView(row: $0) } }
+                let stops = Section(say("Megállók")) { ForEach(f.stops, id: \.id) { s in Button { app.show(.board(id: s.id), over: false) } label: { StopRow(stop: s) }.buttonStyle(.plain) } }
+                let cars = Section(say("Járművek")) { ForEach(f.rows ?? [], id: \.key) { RowView(row: $0) } }
                 if f.stopsFirst == true { stops; if f.rows?.isEmpty == false { cars } } else { if f.rows?.isEmpty == false { cars }; if !f.stops.isEmpty { stops } }
-            }.navigationTitle("Keresés").searchable(text: $text, prompt: "Állomás, megálló vagy járat").autocorrectionDisabled()
+            }.navigationTitle(say("Keresés")).searchable(text: $text, prompt: say("Állomás, megálló vagy járat")).autocorrectionDisabled()
         }
     }
 }
@@ -109,7 +109,10 @@ struct PlanScreen: View {
     @AppStorage("direct") private var direct = false
     @State private var at: Date?
     @State private var picking: End?
-    enum End: String, Identifiable { case from = "Honnan", to = "Hová"; var id: String { rawValue } }
+    enum End: Identifiable { case from, to
+        var id: Self { self }
+        @MainActor var name: String { self == .from ? say("Honnan") : say("Hová") }
+    }
 
     private func place(_ d: Data) -> Place? { try? JSONDecoder().decode(Place.self, from: d) }
     private var from: Place? { place(fromData) }
@@ -119,21 +122,21 @@ struct PlanScreen: View {
         NavigationStack {
             List {
                 Section {
-                    HStack {
+                    HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 0) { field(.from, from); Divider(); field(.to, to) }
-                        Button("Irány megfordítása", systemImage: "arrow.up.arrow.down") { (fromData, toData) = (toData, fromData) }.labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+                        Button(say("Irány megfordítása"), systemImage: "arrow.up.arrow.down") { (fromData, toData) = (toData, fromData) }.labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
                     }
-                    Toggle("Csak átszállás nélkül", isOn: $direct)
-                    Toggle("Indulás most", isOn: Binding { at == nil } set: { at = $0 ? nil : .now })
-                    if at != nil { DatePicker("Indulás", selection: Binding { at ?? .now } set: { at = $0 }).environment(\.timeZone, TimeZone(identifier: "Europe/Budapest")!) }
+                    Toggle(say("Csak átszállás nélkül"), isOn: $direct)
+                    Toggle(say("Indulás most"), isOn: Binding { at == nil } set: { at = $0 ? nil : .now })
+                    if at != nil { DatePicker(say("Indulás"), selection: Binding { at ?? .now } set: { at = $0 }).environment(\.timeZone, TimeZone(identifier: "Europe/Budapest")!) }
                 }
                 if let from, let to { Answers(from: from, to: to, at: at, direct: direct).id([fromData, toData, Data("\(direct)\(at?.timeIntervalSince1970 ?? 0)".utf8)]) } else {
-                    Section { Text("Add meg, honnan hová mennél. A térképen csak azok a járművek maradnak, amelyek odavisznek.").foregroundStyle(.secondary) }
+                    Section { Text(say("Add meg, honnan hová mennél. A térképen csak azok a járművek maradnak, amelyek odavisznek.")).foregroundStyle(.secondary) }
                 }
-            }.navigationTitle("Útvonal")
+            }.navigationTitle(say("Útvonal")).languageMenu()
         }
         .sheet(item: $picking) { end in
-            PlacePicker(title: end.rawValue, here: end == .from) { p in
+            PlacePicker(title: end.name, here: end == .from) { p in
                 let data = (try? JSONEncoder().encode(p)) ?? Data()
                 if end == .from { fromData = data } else { toData = data }
             }
@@ -141,7 +144,7 @@ struct PlanScreen: View {
     }
     private func field(_ end: End, _ p: Place?) -> some View {
         Button { picking = end } label: {
-            HStack { Text(end.rawValue).foregroundStyle(.secondary).frame(width: 66, alignment: .leading); Text(p?.name ?? "Válassz megállót").fontWeight(p == nil ? .regular : .semibold).foregroundStyle(p == nil ? .secondary : .primary); Spacer(minLength: 0) }.frame(minHeight: 44).contentShape(.rect)
+            HStack { Text(end.name).foregroundStyle(.secondary).frame(width: 66, alignment: .leading); Text(p?.name ?? say("Válassz megállót")).fontWeight(p == nil ? .regular : .semibold).foregroundStyle(p == nil ? .secondary : .primary); Spacer(minLength: 0) }.frame(minHeight: 44).contentShape(.rect)
         }.buttonStyle(.plain)
     }
 
@@ -152,7 +155,7 @@ struct PlanScreen: View {
                 if plan.items.isEmpty { Section { Text(plan.empty).foregroundStyle(.secondary) } } else {
                     ForEach(Array(plan.items.enumerated()), id: \.element.key) { i, j in Section(i == 0 ? plan.hint : "") { JourneyView(journey: j, name: "\(from.name) → \(to.name)") } }
                 }
-                ForEach(Array(plan.underway.enumerated()), id: \.element.key) { i, j in Section(i == 0 ? "Már úton vannak oda" : "") { JourneyView(journey: j, name: "\(from.name) → \(to.name)") } }
+                ForEach(Array(plan.underway.enumerated()), id: \.element.key) { i, j in Section(i == 0 ? say("Már úton vannak oda") : "") { JourneyView(journey: j, name: "\(from.name) → \(to.name)") } }
             }
         }
     }
@@ -183,7 +186,7 @@ private struct JourneyView: View {
                 }.buttonStyle(.plain)
             }
         }
-        Button("Mutasd a térképen", systemImage: "map") { app.showJourney(journey.key, named: name) }.fontWeight(.medium)
+        Button(say("Mutasd a térképen"), systemImage: "map") { app.showJourney(journey.key, named: name) }.fontWeight(.medium)
     }
     private func end(_ time: String?, _ stop: String?, _ platform: String?) -> some View {
         HStack { Text(time ?? "").fontWeight(.bold).monospacedDigit(); Text(stop ?? ""); Spacer(minLength: 0); if let platform, !platform.isEmpty { PlatformSign(text: platform) } }
@@ -203,12 +206,14 @@ private struct PlacePicker: View {
                 ForEach(f.stops, id: \.id) { s in Button { pick(s.place); dismiss() } label: { StopRow(stop: s) }.buttonStyle(.plain) }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $text, isPresented: $searching, prompt: "Állomás vagy megálló").autocorrectionDisabled()
+            .searchable(text: $text, isPresented: $searching, prompt: say("Állomás vagy megálló")).autocorrectionDisabled()
+            // While one is typing the buttons above it, one's own place among them, must stay.
+            .searchPresentationToolbarBehavior(.avoidHidingContent)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Bezárás", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(say("Bezárás"), systemImage: "xmark") { dismiss() } }
                 if here {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Jelenlegi helyem", systemImage: "location.fill") { Task { if let l = await app.whereAmI() { pick(Place(name: "Jelenlegi helyem", lat: l.coordinate.latitude, lon: l.coordinate.longitude)); dismiss() } } }.disabled(app.locating)
+                        Button(say("Jelenlegi helyem"), systemImage: "location.fill") { Task { if let l = await app.whereAmI() { pick(Place(name: say("Jelenlegi helyem"), lat: l.coordinate.latitude, lon: l.coordinate.longitude)); dismiss() } } }.disabled(app.locating)
                     }
                 }
             }

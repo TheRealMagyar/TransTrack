@@ -1,5 +1,8 @@
 // Focus view: one vehicle, its own route, a tilted map and a 3D model that follows the track.
-import { cumulative, locate, pointAt, relocate } from './geo.js';
+import { cumulative, locate, pointAt } from './geo.js';
+import { drive, EVEN, hear } from './motion.js';
+import { transformRequest } from './tiles.js';
+import { say } from './words.js';
 
 const RAD = Math.PI / 180, EARTH = 6371000;
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -119,42 +122,22 @@ function along(r, d) {
   return { ...p, lat: p.lat + (Math.cos(p.heading * RAD) * over) / EARTH / RAD, lon: p.lon + (Math.sin(p.heading * RAD) * over) / (EARTH * Math.cos(p.lat * RAD)) / RAD };
 }
 
-/** Takes a fresh position report. Between reports the model rolls on at the reported speed, but never past the next stop. */
-function report(o, v, next) {
-  o.home ||= o.route;
-  if (next != null) o.limit = next;
-  const key = `${v.ts}|${v.lat}|${v.lon}`;
-  if (key === o.key) return;
-  o.settled = false;
-  o.key = key;
-  const t = Date.now() / 1000, timetable = v.estimated === 'timetable';
-  // After a diversion it goes back to its own route as soon as it is there again.
-  const place = [v.lat, v.lon], hit = o.loose || o.at == null ? locate(o.home.line, o.home.cum, place, o.from) : relocate(o.home.line, o.home.cum, place, o.at);
-  if (!(hit.off < 250)) {
-    // Off its published route (a diversion): show it where it says it is, on a short straight line of its own.
-    const a = (v.heading ?? 0) * RAD, step = (m) => [v.lat + (Math.cos(a) * m) / EARTH / RAD, v.lon + (Math.sin(a) * m) / (EARTH * Math.cos(v.lat * RAD)) / RAD];
-    o.route = { line: [step(-400), step(400)] }; o.route.cum = cumulative(o.route.line); o.loose = true;
-    o.at = o.target = 400; o.speed = 0; o.ts = t; o.limit = null;
+/** Takes a fresh position report. */
+function report(o, v) {
+  if (hear(o.drive, v, o.every)) {
+    if (o.loose || o.at == null) { o.route = o.drive.track; o.at = o.drive.at; o.loose = false; }
     return;
   }
-  const sent = timetable ? t + o.every : v.ts || t;
-  o.speed = v.atStop && !(v.speed > 10) ? 0 : timetable ? (o.target != null && sent > o.ts ? Math.max(0, Math.min(25, (hit.at - o.target) / (sent - o.ts))) : 0) : (v.speed ?? v.calcSpeed ?? 0) / 3.6;
-  o.target = hit.at; o.ts = sent;
-  if (o.loose) { o.at = null; o.route = o.home; o.loose = false; }
-  o.at ??= hit.at;
-  // Only a second report in a row from far behind is believed, and then it is put there at once.
-  o.behind = o.at - hit.at > 300 ? (o.behind || 0) + 1 : 0;
+  // Off its published route (a diversion): show it where it says it is, on a short straight line of its own.
+  const a = (v.heading ?? 0) * RAD, step = (m) => [v.lat + (Math.cos(a) * m) / EARTH / RAD, v.lon + (Math.sin(a) * m) / (EARTH * Math.cos(v.lat * RAD)) / RAD];
+  o.route = { line: [step(-400), step(400)] }; o.route.cum = cumulative(o.route.line); o.loose = true;
+  o.at = 400; o.settled = false;
 }
 
 function step(o, dt) {
-  // The older the report, the less its speed is worth: it carries the model on for 20 seconds' worth of road at the most.
-  const since = Date.now() / 1000 - o.ts;
-  let goal = o.target + o.speed * (since < 0 ? Math.max(-o.every, since) : 20 * (1 - Math.exp(-since / 20)));
-  if (o.limit != null && o.target <= o.limit) goal = Math.min(goal, o.limit);
-  const gap = goal - o.at;
-  if (gap > 1500 || o.behind > 1) { o.at = goal; o.behind = 0; }
-  // Having gone too far is waited out; it never rolls backwards.
-  else if (gap > 0) o.at += gap * (1 - Math.exp(-dt / 1.4));
+  if (o.loose) return;
+  drive(o.drive, dt, EVEN);
+  o.at = o.drive.at;
 }
 
 const local = (at, p) => [(p.lon - at.lon) * RAD * EARTH * Math.cos(at.lat * RAD), (p.lat - at.lat) * RAD * EARTH];
@@ -264,7 +247,7 @@ export const credits = (html) => ({
   onAdd() {
     const box = this.box = document.createElement('details');
     box.className = 'maplibregl-ctrl credits';
-    box.innerHTML = `<summary aria-label="A térkép forrásai" title="A térkép forrásai"><b>i</b></summary><span>${html}</span>`;
+    box.innerHTML = `<summary aria-label="${say('A térkép forrásai')}" title="${say('A térkép forrásai')}"><b>i</b></summary><span>${html}</span>`;
     return box;
   },
   onRemove() { this.box.remove(); },
@@ -274,14 +257,14 @@ export const credits = (html) => ({
 export const remeasure = () => now?.measure?.();
 
 /** Opens the view inside `box`. `onFollow(false)` tells the page that the person has moved the map away from the vehicle. */
-export async function open(box, { vehicle, color, ink, line, stops, from, next, every, padding, onFollow }) {
+export async function open(box, { vehicle, color, ink, line, stops, halts, from, every, padding, onFollow }) {
   close();
-  const o = { id: vehicle.id, every, padding, follow: true, chase: true, held: false, from: from || 0, last: performance.now(), route: { line, cum: cumulative(line) } };
+  const o = { id: vehicle.id, every, padding, follow: true, chase: true, held: false, last: performance.now(), drive: { track: { line, cum: cumulative(line), halts }, from } };
   now = o;
   const T = await load();
   await document.fonts.ready;
   if (now !== o) return;
-  report(o, vehicle, next);
+  report(o, vehicle);
   o.model = buildVehicle(T, vehicle, color, ink);
   o.look = color + vehicle.line; o.rails = /train|hev|metro|tram/.test(vehicle.mode);
   const at = along(o.route, o.at);
@@ -290,7 +273,7 @@ export async function open(box, { vehicle, color, ink, line, stops, from, next, 
   const last = o.model.cars.at(-1), length = last.head + last.l;
   o.size = length < 40 ? 1.9 : length < 70 ? 1.1 : 0.7;
   o.zoom = length < 40 ? 17.9 : length < 70 ? 17.6 : 17.1;
-  const map = (o.map = new maplibregl.Map({ container: box, style: STYLE, center: [at.lon, at.lat], zoom: o.zoom, pitch: 64, bearing: at.heading + 24, maxPitch: 75, minZoom: 10, attributionControl: false, canvasContextAttributes: { antialias: devicePixelRatio < 2 }, pixelRatio: Math.min(2, devicePixelRatio), fadeDuration: 0 }));
+  const map = (o.map = new maplibregl.Map({ container: box, style: STYLE, transformRequest, center: [at.lon, at.lat], zoom: o.zoom, pitch: 64, bearing: at.heading + 24, maxPitch: 75, minZoom: 10, attributionControl: false, canvasContextAttributes: { antialias: devicePixelRatio < 2 }, pixelRatio: Math.min(2, devicePixelRatio), fadeDuration: 0 }));
   map.addControl(credits('<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>'));
   // Measuring the page forces a layout, so it happens when sizes change and not in every frame.
   const measure = () => { o.pad = padding(); o.settled = false; };
@@ -326,19 +309,32 @@ export async function open(box, { vehicle, color, ink, line, stops, from, next, 
   await new Promise((ok, fail) => { map.once('load', ok); map.once('error', (e) => { if (!map.isStyleLoaded() && !map.getSource('route')) fail(e.error); }); });
 }
 
-export const update = (vehicle, next) => { if (now?.model && vehicle?.id === now.id) report(now, vehicle, next); };
+export const update = (vehicle) => { if (now?.model && vehicle?.id === now.id && !now.ending) report(now, vehicle); };
+/**
+ * The real vehicle has finished this trip, but the model may still be on its way to the last stop. Lets it drive
+ * there first; returns true once it has arrived, or when that would take too long.
+ */
+export function finish() {
+  const o = now;
+  if (!o?.model || o.loose) return true;
+  const m = o.drive, end = m.track.cum.at(-1), left = end - m.at;
+  if (left < 30 || left > 800) return true;
+  o.ending ??= performance.now();
+  Object.assign(m, { target: end, speed: 0, ts: Date.now() / 1000 });
+  return performance.now() - o.ending > 75000;
+}
 /** The vehicle has started its next trip, usually back the other way: the view stays with it on the new route. */
-export async function reroute({ vehicle, color, ink, line, stops, from, next }) {
+export async function reroute({ vehicle, color, ink, line, stops, halts, from }) {
   const o = now;
   if (!o?.model || vehicle.id !== o.id) return;
   const old = o.anchor;
-  o.home = o.route = { line, cum: cumulative(line) };
-  Object.assign(o, { from: from || 0, at: null, target: null, loose: false, limit: null, key: null });
-  report(o, vehicle, next);
+  o.drive = { track: { line, cum: cumulative(line), halts }, from };
+  o.at = null; o.loose = false; o.ending = null;
+  report(o, vehicle);
   if (old && !o.loose) {
     // Back along the same street it simply carries on from where it is drawn; otherwise it rolls across to the new start.
     const spot = locate(o.route.line, o.route.cum, [old.lat, old.lon], 0);
-    if (spot.off < 40 && Math.abs(spot.at - o.at) < 400) o.at = spot.at;
+    if (spot.off < 40 && Math.abs(spot.at - o.at) < 400) o.at = o.drive.at = spot.at;
     else if (Math.hypot(...local(old, along(o.route, o.at))) < 400) o.cross = { from: old, t: performance.now() };
   }
   // Rail vehicles change ends; a road vehicle turns round, which placeCars does by easing its angles.
