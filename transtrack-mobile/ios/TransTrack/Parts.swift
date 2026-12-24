@@ -39,7 +39,7 @@ struct LineBadge: View {
 struct PlatformSign: View {
     let text: String
     var body: some View {
-        Text(text).font(.footnote.bold()).foregroundStyle(.white).padding(.horizontal, 7).frame(minWidth: 28, minHeight: 25).background(Color(hex: "#0a3fa8"), in: .rect(cornerRadius: 7)).accessibilityLabel("Vágány: \(text)")
+        Text(text).font(.footnote.bold()).foregroundStyle(.white).padding(.horizontal, 7).frame(minWidth: 28, minHeight: 25).background(Color(hex: "#0a3fa8"), in: .rect(cornerRadius: 7)).accessibilityLabel(say("Vágány: {}", text))
     }
 }
 
@@ -54,7 +54,7 @@ struct ClockTime: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
             Text(time).fontWeight(.semibold).foregroundStyle(late ? .red : .primary)
-            if !was.isEmpty { Text(was).font(.caption).strikethrough().foregroundStyle(.secondary).accessibilityLabel("menetrend szerint \(was)") }
+            if !was.isEmpty { Text(was).font(.caption).strikethrough().foregroundStyle(.soft).accessibilityLabel(say("menetrend szerint {}", was)) }
         }.monospacedDigit()
     }
 }
@@ -67,15 +67,15 @@ struct RowView: View {
             HStack(spacing: 12) {
                 LineBadge(badge: row.badge)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).font(.body.weight(.semibold))
+                    Text(row.title).font(.body.weight(.semibold)).lineLimit(2).truncationMode(.middle)
                     if !row.flag.isEmpty { Flag(text: row.flag) }
-                    if !row.sub.isEmpty { Text(row.sub).font(.footnote).foregroundStyle(.secondary) }
+                    if !row.sub.isEmpty { Text(row.sub).font(.footnote).foregroundStyle(.soft) }
                 }.multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 2) {
                     if let time = row.time { ClockTime(time: time, was: row.was ?? "", late: row.late ?? false) }
                     if let d = row.delay { Text(d.text).font(.footnote.weight(.semibold)).foregroundStyle(d.tone.color) }
-                    if let end = row.end, !end.isEmpty { Text(end).font(.footnote).foregroundStyle(.secondary) }
+                    if let end = row.end, !end.isEmpty { Text(end).font(.footnote).foregroundStyle(.soft) }
                 }.monospacedDigit()
                 if let p = row.platform, !p.isEmpty { PlatformSign(text: p) }
             }.contentShape(.rect)
@@ -90,7 +90,7 @@ struct NoticeView: View {
             if notice.text.isEmpty { Label(notice.title, systemImage: "exclamationmark.triangle.fill").fontWeight(.medium) } else {
                 DisclosureGroup { MoreText(text: notice.text, url: notice.url) } label: { Label(notice.title, systemImage: "exclamationmark.triangle.fill").fontWeight(.medium).multilineTextAlignment(.leading) }
             }
-            if notice.text.isEmpty, let url = URL(string: notice.url), url.scheme == "https" { Link("Részletek", destination: url) }
+            if notice.text.isEmpty, let url = URL(string: notice.url), url.scheme == "https" { Link(say("Részletek"), destination: url) }
         }
         .font(.subheadline).foregroundStyle(.primary).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.16), in: .rect(cornerRadius: 14))
     }
@@ -100,7 +100,7 @@ struct MoreText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(text).textSelection(.enabled)
-            if let url = URL(string: url), url.scheme == "https" { Link("Részletek", destination: url) }
+            if let url = URL(string: url), url.scheme == "https" { Link(say("Részletek"), destination: url) }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
     }
 }
@@ -122,11 +122,11 @@ struct Live<T: Decodable, Content: View>: View {
     var body: some View {
         Group {
             if let value { content(value) } else if let problem {
-                ContentUnavailableView { Label("Nem sikerült betölteni", systemImage: "wifi.exclamationmark") } description: { Text(problem) } actions: { Button("Újra") { self.problem = nil; attempt += 1 }.buttonStyle(.glass) }
-            } else { ProgressView("Betöltés…").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                ContentUnavailableView { Label(say("Nem sikerült betölteni"), systemImage: "wifi.exclamationmark") } description: { Text(problem) } actions: { Button(say("Újra")) { self.problem = nil; attempt += 1 }.buttonStyle(.glass) }
+            } else { ProgressView(say("Betöltés…")).frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .task(id: attempt) {
-            var fresh = lead
+        .task(id: "\(attempt) \(Words.shared.language)") {
+            var fresh = lead && value == nil
             while !Task.isCancelled {
                 do {
                     value = try await page.ask(command, args.merging(fresh ? ["fresh": true] : [:]) { $1 })
@@ -136,4 +136,9 @@ struct Live<T: Decodable, Content: View>: View {
             }
         }
     }
+}
+
+extension ShapeStyle where Self == Color {
+    /// Small secondary text on glass. The system's own secondary grey drops below 3:1 contrast over the map.
+    static var soft: Color { .primary.opacity(0.68) }
 }

@@ -5,7 +5,13 @@ struct Failure: LocalizedError { let errorDescription: String? }
 
 /// The page that draws the map and works out the data; the native screens ask it by name.
 @MainActor @Observable final class MapPage: NSObject {
-    struct Status: Decodable { var text = "Kapcsolódás…", note = "" }
+    struct Status: Decodable {
+        var text = "", note = ""
+        /// What is on the screen comes from the phone's own storage.
+        var offline = false
+        /// Fresh vehicles have arrived; before that the text only says that it is loading.
+        var live: Bool { !offline && (text.hasSuffix("élőben") || text.hasSuffix("live")) }
+    }
     struct Focus: Decodable, Equatable { var mode = "", following = true, loading = false }
 
     private(set) var status = Status()
@@ -17,12 +23,13 @@ struct Failure: LocalizedError { let errorDescription: String? }
     @ObservationIgnored private var count = 0
     @ObservationIgnored private var ready = false
     @ObservationIgnored private var early: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var told: Words.Language?
     @ObservationIgnored private var inset = (top: 0.0, bottom: 0.0)
 
     override init() {
         let setup = WKWebViewConfiguration()
         setup.setURLSchemeHandler(CoreFiles(), forURLScheme: "transtrack")
-        // The map keeps counting while another tab covers it.
+        // The map keeps counting while another tab covers it; MapHolder does its part too.
         setup.preferences.inactiveSchedulingPolicy = .none
         web = WKWebView(frame: .zero, configuration: setup)
         super.init()
@@ -36,10 +43,26 @@ struct Failure: LocalizedError { let errorDescription: String? }
         #if DEBUG
         web.isInspectable = true
         #endif
+        status.text = say("Kapcsolódás…")
+        Core.keep()
         load()
     }
 
-    private func load() { web.load(URLRequest(url: URL(string: "transtrack://app/index.html")!)) }
+    /// Any question carries the new language along; this one is for when no screen has one of its own.
+    func languageChanged() { tell("modes") }
+    /// The page must know the language before it answers anything, so a new one travels ahead of the next question.
+    private func languageFirst() -> String {
+        let lang = Words.shared.language
+        guard lang != told else { return "" }
+        told = lang
+        return "TT.ask(0, 'language', { name: '\(lang.rawValue)' }); "
+    }
+
+    private func load() {
+        let lang = Words.shared.language
+        told = lang
+        web.load(URLRequest(url: URL(string: "transtrack://app/index.html?lang=\(lang.rawValue)")!))
+    }
 
     /// Runs one of the commands at the end of web/app.js.
     func ask<T: Decodable>(_ name: String, _ args: [String: Any] = [:]) async throws -> T {
@@ -48,7 +71,7 @@ struct Failure: LocalizedError { let errorDescription: String? }
         let n = count, json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
         let data: Data = try await withCheckedThrowingContinuation { reply in
             waiting[n] = reply
-            web.evaluateJavaScript("TT.ask(\(n), '\(name)', \(json)); 0") { _, error in
+            web.evaluateJavaScript("\(languageFirst())TT.ask(\(n), '\(name)', \(json)); 0") { _, error in
                 if let error { self.waiting.removeValue(forKey: n)?.resume(throwing: error) }
             }
         }
@@ -77,8 +100,8 @@ struct Failure: LocalizedError { let errorDescription: String? }
 
     private struct Reply<T: Decodable>: Decodable {
         let data: T?, error: String?
-        func get() throws -> T {
-            guard let data else { throw Failure(errorDescription: error ?? "Belső hiba történt") }
+        @MainActor func get() throws -> T {
+            guard let data else { throw Failure(errorDescription: error ?? say("Belső hiba történt")) }
             return data
         }
     }
@@ -113,7 +136,7 @@ extension MapPage: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
         focus = Focus()
-        waiting.values.forEach { $0.resume(throwing: Failure(errorDescription: "A térkép újraindult.")) }
+        waiting.values.forEach { $0.resume(throwing: Failure(errorDescription: say("A térkép újraindult."))) }
         waiting = [:]
         load()
     }
@@ -128,6 +151,26 @@ private final class Relay: NSObject, WKScriptMessageHandler {
     }
 }
 
+/// The Rust library in core/.
+enum Core {
+    /// Waits for the network when the path needs it; files from web/ come at once.
+    static func request(_ path: String) -> (status: Int, kind: String, body: Data) {
+        let r = tt_request(path)
+        defer { tt_free(r) }
+        return (Int(r.status), String(cString: r.kind), Data(bytes: r.body, count: r.len))
+    }
+    /// Gives the library a folder for what is to be there without the internet too: the latest answers and the map seen so far.
+    static func keep() {
+        var folder = URL.applicationSupportDirectory.appending(path: "kept")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // All of it can be downloaded again, so it does not belong in the backup.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        _ = request("/api/keep?dir=" + (folder.path(percentEncoded: false).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))
+    }
+}
+
 /// Answers the page's requests from the Rust library: files and live data alike.
 private final class CoreFiles: NSObject, WKURLSchemeHandler {
     private let queue = DispatchQueue(label: "core", qos: .userInitiated, attributes: .concurrent)
@@ -138,9 +181,7 @@ private final class CoreFiles: NSObject, WKURLSchemeHandler {
         let id = ObjectIdentifier(task), path = url.path(percentEncoded: true) + (url.query(percentEncoded: true).map { "?" + $0 } ?? "")
         running.insert(id)
         queue.async {
-            let r = tt_request(path)
-            let body = Data(bytes: r.body, count: r.len), kind = String(cString: r.kind), status = Int(r.status)
-            tt_free(r)
+            let (status, kind, body) = Core.request(path)
             DispatchQueue.main.async {
                 guard self.running.remove(id) != nil else { return }
                 let head = ["Content-Type": kind, "Content-Length": "\(body.count)", "Cache-Control": "no-store"]
@@ -155,6 +196,35 @@ private final class CoreFiles: NSObject, WKURLSchemeHandler {
 
 struct MapSurface: UIViewRepresentable {
     let page: MapPage
-    func makeUIView(context: Context) -> WKWebView { page.web }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> MapHolder { MapHolder(page.web) }
+    func updateUIView(_ view: MapHolder, context: Context) {}
+}
+
+/// Holds the map while its tab is open. On the other tabs the map waits at the very back of the window, unseen:
+/// iOS suspends the process of a web view that is in no window at all, whatever its scheduling policy says,
+/// and then no other screen would ever get its answer.
+final class MapHolder: UIView {
+    private let web: WKWebView
+    private weak var last: UIWindow?
+
+    init(_ web: WKWebView) {
+        self.web = web
+        super.init(frame: .zero)
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let window {
+            last = window
+            web.frame = bounds
+            addSubview(web)
+        } else if let last, web.superview === self {
+            web.frame = last.bounds
+            last.insertSubview(web, at: 0)
+        }
+        web.isUserInteractionEnabled = window != nil
+        web.accessibilityElementsHidden = window == nil
+    }
 }

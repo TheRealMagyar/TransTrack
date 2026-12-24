@@ -17,7 +17,7 @@ struct MapScreen: View {
             VStack(spacing: 10) {
                 if page.focus.mode.isEmpty { if app.journey == nil { chips } } else { focusBar }
                 if !page.status.note.isEmpty {
-                    Label(page.status.note, systemImage: "wifi.exclamationmark").font(.footnote.weight(.medium))
+                    Label(page.status.note, systemImage: page.status.offline ? "wifi.slash" : "wifi.exclamationmark").font(.footnote.weight(.medium))
                         .padding(.horizontal, 14).padding(.vertical, 9).glassEffect(.regular, in: .rect(cornerRadius: 18)).padding(.horizontal)
                 }
             }.padding(.top, 6)
@@ -26,10 +26,10 @@ struct MapScreen: View {
             if page.focus.mode.isEmpty, !app.sheet {
                 Button { Task { if let l = await app.whereAmI() { page.tell("show", ["lat": l.coordinate.latitude, "lon": l.coordinate.longitude, "zoom": 14.5]) } } } label: {
                     Image(systemName: "location.fill").font(.title3).frame(width: 30, height: 34).symbolEffect(.pulse, isActive: app.locating)
-                }.buttonStyle(.glass).buttonBorderShape(.circle).padding(16).accessibilityLabel("Saját helyem")
+                }.buttonStyle(.glass).buttonBorderShape(.circle).padding(16).accessibilityLabel(say("Saját helyem"))
             }
         }
-        .task { if let m: Modes = try? await page.ask("modes") { modes = m.modes } }
+        .task(id: Words.shared.language) { if let m: Modes = try? await page.ask("modes") { modes = m.modes } }
     }
 
     /// Which kinds of vehicle are on the map.
@@ -54,15 +54,15 @@ struct MapScreen: View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
                 if page.focus.loading {
-                    HStack(spacing: 8) { ProgressView(); Text("3D nézet betöltése…") }.font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 44)
+                    HStack(spacing: 8) { ProgressView(); Text(say("3D nézet betöltése…")) }.font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 44)
                         .glassEffect(.regular, in: .capsule).glassEffectID("middle", in: glass)
                 } else if !page.focus.following {
-                    Button { page.tell("refollow") } label: { Label("Vissza a járműhöz", systemImage: "scope").font(.subheadline.weight(.semibold)).frame(height: 30) }
+                    Button { page.tell("refollow") } label: { Label(say("Vissza a járműhöz"), systemImage: "scope").font(.subheadline.weight(.semibold)).frame(height: 30) }
                         .buttonStyle(.glassProminent).glassEffectID("middle", in: glass)
                 }
                 Spacer(minLength: 0)
                 Button { app.focus("") } label: { Image(systemName: "xmark").font(.headline).frame(width: 26, height: 30) }
-                    .buttonStyle(.glass).buttonBorderShape(.circle).glassEffectID("close", in: glass).accessibilityLabel("Kilépés a fókuszból")
+                    .buttonStyle(.glass).buttonBorderShape(.circle).glassEffectID("close", in: glass).accessibilityLabel(say("Kilépés a fókuszból"))
             }
         }.padding(.horizontal)
     }
