@@ -1,0 +1,41 @@
+# TransTrack telefonra
+
+Élő térkép a magyar közlekedésről, Android és iOS appként. Szerver nem kell hozzá: az adatmotor a telefonban fut, és közvetlenül a MÁVPlusztól kér adatot, csak amíg az app meg van nyitva.
+
+## Android
+
+**Telepítés:** másold a `TransTrack.apk` fájlt a telefonra, nyisd meg, és engedélyezd az ismeretlen forrásból telepítést. Android 8 vagy újabb, 64 bites telefon kell.
+
+**Fordítás:** [Rust](https://rustup.rs) és az Android SDK (benne az NDK 28.2.13676358) kell hozzá, Macen vagy Linuxon. Az `android` mappában: `./gradlew assembleRelease`. Vagy nyisd meg a mappát Android Studióban.
+
+A csomag a fordító gép próbakulcsával van aláírva. Más gépen fordított változat ezért csak törlés után telepíthető rá, a Google Playhez pedig saját kulcs kell.
+
+## iOS
+
+iOS 26 vagy újabb kell hozzá, mert a felület a Liquid Glass elemeire épül.
+
+1. Telepítsd az Xcode 26-ot vagy újabbat és a [Rustot](https://rustup.rs).
+2. Nyisd meg az `ios/TransTrack.xcodeproj` fájlt.
+3. A saját iPhone-odhoz: a TransTrack target **Signing & Capabilities** lapján válaszd ki az Apple-fiókodat (Team). Ha az azonosító foglalt, írd át.
+4. Válaszd ki a telefont vagy egy szimulátort, és nyomd meg a Futtatás gombot.
+
+Ingyenes Apple-fiókkal a telepített app 7 napig működik, utána újra kell telepíteni. App Store-hoz vagy TestFlighthoz fizetős fejlesztői fiók kell.
+
+## Fordítás a felhőben
+
+A `.github/workflows/apps.yml` a GitHub gépein lefordítja mindkét appot, és iPhone-szimulátorban képernyőképeket készít. Az eredmény a futás oldalán, az Artifacts résznél tölthető le.
+
+## Felépítés
+
+- `core/`: az adatmotor Rustban. Fájlt és adatot is kérésre ad (`/api/trip?id=…`), portot nem nyit.
+- `web/`: a térkép (MapLibre, three.js) és minden számítás. A natív képernyők a `TT.ask` hívással innen kapják a kész szövegeket, ezért a két app mindig ugyanazt mutatja.
+- `ios/`: SwiftUI felület.
+- `android/`: Jetpack Compose felület.
+
+A térkép böngészőben is megnézhető: `cd core && cargo run --example preview`, majd http://localhost:3030. Tesztek: `cd core && cargo test`.
+
+## Amit érdemes tudni
+
+- **Adatforrás.** A MÁVPlusz utazástervező háttérrendszere, ami nem hivatalosan közzétett felület: megváltozhat vagy lezárhatják. Mielőtt boltban kiadnád az appot, kérj hozzáférést a MÁV-tól: https://nap.mavcsoport.hu/igenybejelento.php
+- **Frissesség.** 20 másodpercenként kér új adatot. A járművek ritkábban jelentkeznek be, a pontos kor a járat adatlapján olvasható. A metrók helyét a menetrendből számolja.
+- **Források.** Térkép: [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://openmaptiles.org), © [OpenStreetMap](https://www.openstreetmap.org/copyright). Betűtípus: Red Hat. Ikonok: Lucide, iOS-en SF Symbols. A licencek a `web/vendor/` mappában vannak.

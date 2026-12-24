@@ -1,0 +1,35 @@
+[package]
+name = "transtrack-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "A TransTrack adatmotorja, a telefonos appba építve"
+
+[lib]
+name = "transtrack"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+include_dir = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["http2", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+# Phones have no readable system certificate store for rustls, so there the Mozilla list is built in.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider"] }
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots-no-provider"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

@@ -1,0 +1,18 @@
+@font-face { font-family:"Red Hat Text"; src:url(vendor/red-hat-text-latin-wght-normal.woff2) format("woff2"); font-weight:300 700; font-display:swap; unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2190-21FF,U+2212; }
+@font-face { font-family:"Red Hat Text"; src:url(vendor/red-hat-text-latin-ext-wght-normal.woff2) format("woff2"); font-weight:300 700; font-display:swap; unicode-range:U+0100-02FF,U+1E00-1EFF; }
+@font-face { font-family:"Red Hat Display"; src:url(vendor/red-hat-display-latin-wght-normal.woff2) format("woff2"); font-weight:300 900; font-display:swap; unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2190-21FF,U+2212; }
+@font-face { font-family:"Red Hat Display"; src:url(vendor/red-hat-display-latin-ext-wght-normal.woff2) format("woff2"); font-weight:300 900; font-display:swap; unicode-range:U+0100-02FF,U+1E00-1EFF; }
+/* The page is only the map; bars, lists and sheets are drawn by the phone's own toolkit over it. */
+:root { color-scheme:light dark; --top:0px; --bottom:0px; --page:#f2f3f0; --bg:#fff; --ink:#0b1a33; --muted:#56637a; --accent:#0a3fa8; }
+@media (prefers-color-scheme:dark) { :root { --page:#0c0c0c; --bg:#10182a; --ink:#eef2fb; --muted:#a3afc6; --accent:#8db4ff; } }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body { height:100%; margin:0; overflow:hidden; overscroll-behavior:none; background:var(--page); color:var(--ink); font:15px/1.4 "Red Hat Text",system-ui,sans-serif; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+#map,#deep { position:absolute; inset:0; font-family:inherit; } [hidden] { display:none !important; }
+#deep { background:#e9edf2; }
+.maplibregl-ctrl-bottom-left { bottom:var(--bottom); transition:bottom .2s ease-out; }
+.maplibregl-ctrl.credits { position:relative; margin:0 0 6px 8px; font-size:12px; }
+.credits summary { display:grid; place-items:center; width:32px; height:32px; list-style:none; font:700 13px/1 Georgia,serif; color:var(--muted); } .credits summary::-webkit-details-marker { display:none; }
+.credits summary b { display:grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--bg); opacity:.8; }
+.credits span { position:absolute; left:34px; bottom:4px; white-space:nowrap; padding:3px 9px; border-radius:8px; background:var(--bg); color:var(--muted); } .credits a { color:var(--accent); }
+.sign-tag { padding:4px 10px 5px; border-radius:10px; background:var(--bg); color:var(--ink); font-size:13px; font-weight:600; line-height:1.25; box-shadow:0 4px 16px rgb(8 20 45 / .25); pointer-events:none; max-width:46vw; } .sign-tag small { display:block; font-weight:500; font-size:12px; color:var(--muted); }
+.me { width:20px; height:20px; border-radius:50%; background:#0a7aff; border:3px solid #fff; box-shadow:0 0 0 7px rgb(10 122 255 / .2),0 1px 5px rgb(0 0 0 / .4); }

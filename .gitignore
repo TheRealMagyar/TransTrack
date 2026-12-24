@@ -1,0 +1,21 @@
+# Fordítási eredmények
+target/
+/transtrack-mobile/build/
+/transtrack-mobile/ios/build/
+DerivedData/
+xcuserdata/
+.gradle/
+.kotlin/
+
+# Kézi mentések, csomagok, naplók: a régi változatokat a git őrzi
+mentett-elozo*/
+uj-valtozat-*/
+*.zip
+*.apk
+*.log
+
+# Helyi beállítások
+.env
+local.properties
+.DS_Store
+node_modules/
