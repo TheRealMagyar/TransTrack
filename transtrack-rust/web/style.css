@@ -52,7 +52,7 @@ body:is([data-view=plan],[data-view=suggest]) #modes { display:none; }
 /* Panel */
 #panel { position:absolute; z-index:3; left:16px; top:16px; bottom:16px; width:412px; display:flex; flex-direction:column; overflow:hidden; border-radius:24px; background:var(--bg); box-shadow:var(--shadow); }
 #grip { display:none; }
-header { background:var(--sign); color:#fff; padding:18px 18px 18px; }
+header { background:var(--sign); color:#fff; padding:18px 18px 18px; } header h1 a { color:inherit; text-decoration:none; }
 .brand { display:flex; justify-content:space-between; align-items:baseline; gap:12px; }
 h1 { font-size:24px; font-weight:800; letter-spacing:-.02em; }
 #status { font-size:13px; color:#d5e2ff; text-align:right; font-variant-numeric:tabular-nums; }

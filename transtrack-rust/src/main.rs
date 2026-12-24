@@ -134,13 +134,15 @@ async fn stream(State(app): State<Arc<App>>) -> Response {
 }
 
 async fn file(headers: HeaderMap, path: Option<Path<String>>) -> Response {
-    let path = path.map_or("index.html".into(), |p| p.0);
+    // The front page is at the root, the app itself at /app.
+    let path = path.map_or("nyito.html".into(), |p| if p.0 == "app" { "index.html".into() } else { p.0 });
     let Some(f) = WEB.get_file(&path) else { return Failure(404, "Nincs ilyen oldal".into()).into_response() };
     let kind = match path.rsplit('.').next() {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
+        Some("webp") => "image/webp",
         Some("woff2") => "font/woff2",
         _ => "text/plain; charset=utf-8",
     };

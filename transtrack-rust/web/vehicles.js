@@ -1,6 +1,5 @@
 // Draws every vehicle on the graphics card. Positions, glides and label sizes are worked out in the shader,
 // so a frame costs one draw call however many vehicles there are; the buffer is rebuilt only when data changes.
-import { locate, relocate } from './geo.js';
 
 const FLOATS = 16, FONT = '700 12px "Red Hat Text", system-ui, sans-serif', WIDE = 2048, TALL = 4096;
 const CHOSEN = 1, LATE = 2, ESTIMATED = 4, DARK_INK = 8;
@@ -202,13 +201,14 @@ function pace(v, t) {
   return (Math.hypot(v.mx - v.fromX, v.my - v.fromY) / v.span) * (v.pull + s * (2 * (3 - 2 * v.pull - v.ease) + 3 * s * (v.pull + v.ease - 2)));
 }
 
-// How much longer a glide lasts than the gap between reports, and the fastest each kind is drawn, in metres a second, unless it reports more itself.
-const STRETCH = 1.6, TOP = { train: 40, hev: 22, tram: 14, trolley: 14, bus: 18, coach: 28, ferry: 8, metro: 25 };
+// How much longer a glide may last than the gap between reports, and the fastest each kind is drawn, in metres a second, unless it reports more itself.
+const STRETCH = [1.5, 2.4], TOP = { train: 40, hev: 22, tram: 14, trolley: 14, bus: 18, coach: 28, ferry: 8, metro: 25 };
 
 /**
  * Sends a vehicle on its way to a newly reported place. Trains report about once a minute and buses every
- * 10 to 30 seconds. The glide starts with the speed it is being drawn with (`pull`) and would come to a gentle
- * stop at the reported place; while the vehicle keeps moving, the next report arrives before that and carries it on.
+ * 10 to 30 seconds. The glide starts with the speed it is being drawn with (`pull`) and lasts as long as keeps that
+ * speed most even. It would slow down (`ease`) towards the reported place, or stop there if the vehicle stands; while
+ * the vehicle keeps moving, the next report arrives before that and carries it on.
  */
 export function headFor(v, next, t, every) {
   const [mx, my] = mercator(next.lat, next.lon), fresh = v.mx === undefined;
@@ -227,43 +227,12 @@ export function headFor(v, next, t, every) {
   let [x, y] = fresh ? [mx, my] : place(v, t);
   const way = Math.hypot(mx - x, my - y);
   // In the middle of a glide the pace is up to one and a half times its average.
-  const span = timetable ? every + 0.5 : Math.max(STRETCH * Math.min(gap, 70), (1.5 * way * metres) / top);
+  const [short, long] = STRETCH.map((n) => Math.min(150, n * Math.min(gap, 70)));
+  const span = timetable ? every + 0.5 : Math.max(short, Math.min(long, speed > 0 ? way / speed : long), (1.5 * way * metres) / top);
   // After a long silence, or a step no vehicle could make, it appears at the new place instead of flying there.
   const jump = fresh || gap > 240 || span > 150 || (timetable && moved > 1000);
   if (jump) [x, y] = [mx, my];
   v.fromX = x; v.fromY = y; v.mx = mx; v.my = my; v.t0 = t; v.span = span;
   v.pull = timetable ? 1 : jump || !way ? 0 : Math.min(3, (speed * span) / way);
-  v.ease = timetable ? 1 : 0;
-}
-
-/**
- * Metres along its own route at which a vehicle is drawn, or null while it reports from somewhere else.
- * Follows the same timing as headFor(), but along the bends of the line instead of straight across them.
- */
-export function onRail(r, v, t) {
-  const at = (time) => {
-    const s = Math.max(0, Math.min(1, (time - r.t0) / r.span));
-    return r.a + (r.b - r.a) * s * (r.pull + s * (3 - 2 * r.pull - r.ease + s * (r.pull + r.ease - 2)));
-  };
-  if (r.seen === v.t0) return r.off ? null : at(t);
-  const first = r.seen === undefined || r.off, now = first ? null : at(t), speed = first ? 0 : Math.max(0, (now - at(t - 0.05)) / 0.05);
-  r.seen = v.t0;
-  // Only the stretch ahead is searched, so that loops and shared streets do not confuse it.
-  const hit = first ? locate(r.line, r.cum, [v.lat, v.lon], r.from) : relocate(r.line, r.cum, [v.lat, v.lon], now);
-  r.off = !(hit.off < 150);
-  if (r.off) return null;
-  if (first) {
-    // Joins where it is drawn at that moment, a little behind the latest report.
-    const [x, y] = place(v, t), back = Math.hypot(v.mx - x, v.my - y) * 4.0075e7 * Math.cos((v.lat * Math.PI) / 180);
-    r.a = Math.max(0, hit.at - back);
-  } else r.a = now;
-  // A report from behind is waited out instead of rolling backwards; only a second one in a row from far behind is believed.
-  r.behind = r.a - hit.at < 250 ? 0 : (r.behind || 0) + 1;
-  if (hit.at < r.a) { if (r.behind < 2) hit.at = r.a; else { r.a = hit.at; r.behind = 0; } }
-  const way = hit.at - r.a, top = (Math.max(TOP[v.mode] ?? 25, ((v.speed ?? 0) / 3.6) * 1.2)) / 1.5;
-  r.b = hit.at; r.t0 = t; r.span = Math.max(v.span - (first ? t - v.t0 : 0), way / top, 1);
-  if (r.span > 150) r.a = r.b;
-  r.pull = v.estimated === 'timetable' ? 1 : way > 0 ? Math.min(3, (speed * r.span) / way) : 0;
-  r.ease = v.ease;
-  return r.a;
+  v.ease = timetable ? 1 : (next.speed ?? 0) > 3 ? 0.4 : 0;
 }

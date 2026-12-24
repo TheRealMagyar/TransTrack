@@ -51,6 +51,8 @@ A két változat ugyanazt az adatkezelést használja, de külön másolatban: a
 | `web/app.js` | A böngészős felület |
 | `web/vehicles.js` | Járművek rajzolása WebGL-lel |
 | `web/focus.js` | 3D fókusz |
+| `web/motion.js` | A jármű mozgása fókuszban: egyenletes haladás az útvonalon |
+| `web/nyito.html` | Nyitóoldal a gyökércímen; maga az app a `/app` címen van |
 | `web/geo.js` | Számítások az útvonal mentén |
 
 A `web/` mappa fordításkor a programba kerül. Az elkészült `target/release/transtrack` egyetlen fájl, amely önmagában futtatható.

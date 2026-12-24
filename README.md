@@ -37,7 +37,7 @@ cd TransTrack/transtrack-rust
 cargo run --release
 ```
 
-Ezután nyisd meg: <http://localhost:3000>. Az első fordítás pár perc, utána azonnal indul. Leállítás: `Ctrl+C`.
+Ezután nyisd meg: <http://localhost:3000>. A nyitóoldalról a „Launch app” gomb viszi a térképre (<http://localhost:3000/app>). Az első fordítás pár perc, utána azonnal indul. Leállítás: `Ctrl+C`.
 
 Másik port, elérés telefonról ugyanazon a wifin: [beállítások](docs/fejlesztes.md#beállítások).
 

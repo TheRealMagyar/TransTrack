@@ -1,5 +1,6 @@
 import * as focus3d from './focus.js';
-import { headFor, mercator, onRail, place, VehicleLayer } from './vehicles.js';
+import { drive, EXACT, hear } from './motion.js';
+import { headFor, mercator, place, VehicleLayer } from './vehicles.js';
 import { cumulative, disagreement, locate, metres, OLD, pointAt, project, stopDistances, tidy } from './geo.js';
 
 const MODES = {
@@ -201,7 +202,8 @@ async function openFocus(v, t, info) {
     $('#content').prepend(h('p', { class: 'empty late' }, 'A 3D nézet nem indult el. Ellenőrizd az internetkapcsolatot, és hogy a böngészőben be van-e kapcsolva a hardveres gyorsítás.'));
   }
 }
-const railOf = ({ line, from }) => (line.length > 1 ? { line, cum: cumulative(line), from } : null);
+const railOf = ({ line, from, halts }) => (line.length > 1 ? { line, cum: cumulative(line), from, halts } : null);
+const driveOf = (info) => { const track = railOf(info); return track && { track, from: track.from }; };
 /** Operators sometimes announce the next trip early: judging by its position and direction, is it still on its way to the last stop? */
 function finishing(v, path) {
   if (!path || v.heading == null) return false;
@@ -212,6 +214,7 @@ function finishing(v, path) {
 /** At the end of the line the vehicle sets off on another trip, mostly back again; the open focus goes with it. */
 function nextTrip(v) {
   if (!v?.tripId || v.tripId === focused.trip || finishing(v, focused.path)) return;
+  if (!focused.flat && !focus3d.finish()) return;
   focused.trip = v.tripId;
   view = { type: 'trip', id: v.tripId, day: v.day, vehicle: v.id };
   render();
@@ -219,7 +222,7 @@ function nextTrip(v) {
 /** From above: the map stays flat with north up, and moves along under the vehicle. */
 function openFlat(v, t, info) {
   closeFocus();
-  focused = { id: v.id, trip: t.id, flat: true, follow: true, last: performance.now(), route: t.id, rail: railOf(info), path: railOf(info) };
+  focused = { id: v.id, trip: t.id, flat: true, follow: true, last: performance.now(), route: t.id, drive: driveOf(info), path: railOf(info) };
   document.body.classList.add('focus');
   $('#panel').dataset.size = 'half';
   $('#focus').hidden = false; setFollow(true);
@@ -230,10 +233,10 @@ function openFlat(v, t, info) {
   trail(focused);
 }
 /** The place and direction of the vehicle: on its route, or as reported when it has left it. */
-function spot(o, v, t) {
-  const at = o.rail && onRail(o.rail, v, t);
-  if (at == null) return [...place(v, t), v.heading];
-  const p = pointAt(o.rail.line, o.rail.cum, at);
+function spot(o, v, t, dt = 0) {
+  if (!o.drive || !hear(o.drive, v, (feedStatus.every || 10000) / 1000)) return [...place(v, t), v.heading];
+  drive(o.drive, dt, EXACT);
+  const p = pointAt(o.drive.track.line, o.drive.track.cum, o.drive.at);
   return [...mercator(p.lat, p.lon), p.heading];
 }
 function showAlone(o) {
@@ -251,9 +254,9 @@ function trail(o) {
   o.last = t;
   if (!v) return;
   // Steps too small to see are saved up, so a vehicle standing still costs nothing.
-  const [x, y] = spot(o, v, t / 1000);
+  const [x, y] = spot(o, v, t / 1000, dt);
   if (Math.hypot(x - o.x, y - o.y) * scale > 0.1) showAlone(o);
-  if (!o.follow || inMotion()) return;
+  if (!o.follow || held || inMotion()) return;
   o.free ||= free();
   const at = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter());
   const dx = o.x - o.free.left / 2 / scale - at.x, dy = o.y + o.free.bottom / 2 / scale - at.y, gap = Math.hypot(dx, dy) * scale;
@@ -261,6 +264,10 @@ function trail(o) {
   const k = gap < 2 ? 1 : 1 - Math.exp(-dt / 0.25);
   map.jumpTo({ center: new maplibregl.MercatorCoordinate(at.x + dx * k, at.y + dy * k).toLngLat() });
 }
+// Re-centring would cancel a drag before it begins, so it pauses while a finger or button is down.
+let held = false;
+map.getCanvasContainer().addEventListener('pointerdown', () => { held = true; });
+for (const kind of ['pointerup', 'pointercancel', 'blur']) addEventListener(kind, () => { held = false; });
 map.on('dragstart', (e) => { if (focused?.flat && e.originalEvent) { focused.follow = false; setFollow(false); } });
 new ResizeObserver(() => { if (focused) focused.free = null; }).observe($('#panel'));
 addEventListener('resize', () => { if (focused) focused.free = null; });
@@ -544,14 +551,14 @@ async function tripView(v, fresh) {
   const onRoute = here && here.off < 400 && here.at <= dist[nextI] + 50;
   if (view === v) drawRoute(t, fresh, veh);
   const clash = veh?.ts && !t.cancelled && veh.tripId === t.id ? disagreement(veh, { line: pts, cum, stops: t.stops, dist, about: nextI }) : null;
-  const info = { line: pts, from: dist[Math.max(0, nextI - 1)] || 0, next: nextI >= 0 ? dist[nextI] : null };
+  const info = { line: pts, from: dist[Math.max(0, nextI - 1)] || 0, halts: dist };
   const inFocus = focused && focused.id === veh?.id;
   if (inFocus && focused.route !== t.id && view === v) {
     // The focus has come along to the vehicle's next trip.
     focused.route = t.id;
     focused.path = railOf(info);
-    if (focused.flat) { focused.rail = railOf(info); showAlone(focused); } else focus3d.reroute({ vehicle: veh, color: colorOf(veh), ink: ink(colorOf(veh)), stops: t.stops, ...info });
-  } else if (inFocus && !focused.flat) focus3d.update(veh, info.next);
+    if (focused.flat) { focused.drive = driveOf(info); showAlone(focused); } else focus3d.reroute({ vehicle: veh, color: colorOf(veh), ink: ink(colorOf(veh)), stops: t.stops, ...info });
+  } else if (inFocus && !focused.flat) focus3d.update(veh);
   if (inFocus && focused.flat) showSigns(t, nextI);
   const start = t.stops[0]?.sd ?? t.stops[0]?.sa, end = t.stops.at(-1)?.sa ?? t.stops.at(-1)?.sd;
   const arrival = t.stops.at(-1)?.ra ?? end;

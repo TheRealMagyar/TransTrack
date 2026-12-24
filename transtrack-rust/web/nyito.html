@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3cc4">
+<meta name="description" content="Élő térkép a magyar vonatokról, buszokról, villamosokról, trolikról, HÉV-ekről és metrókról.">
+<title>TransTrack – az ország mozgásban</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="nyito.css">
+</head>
+<body>
+<section id="top">
+  <canvas id="land" aria-hidden="true"></canvas>
+  <header>
+    <a class="brand" href="/"><img src="icon.svg" alt="" width="40" height="40">TransTrack</a>
+    <nav><a href="#telefon">Telefonra</a><a href="https://github.com/TheRealMagyar/TransTrack">GitHub</a></nav>
+  </header>
+  <div class="say">
+    <h1>Az egész ország mozgásban, élőben</h1>
+    <p>Vonat, busz, villamos, troli, HÉV és metró egy térképen: hol jár, hová tart, melyik vágányról indul, és mennyit késik.</p>
+    <div class="go">
+      <a class="launch" href="/app">Launch app<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+      <a class="get" href="#telefon">Letöltés telefonra</a>
+    </div>
+    <p id="live" role="status"></p>
+  </div>
+</section>
+<section id="telefon">
+  <div class="words">
+    <h2>Vidd magaddal</h2>
+    <p>A telefonos app ugyanezt tudja, és önállóan működik: nem kell hozzá se számítógép, se regisztráció.</p>
+    <a class="launch" href="https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.apk">Letöltés Androidra<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M6 11l6 6 6-6M5 20h14"/></svg></a>
+    <p class="note">APK-fájl. Megnyitáskor a telefon engedélyt kér a telepítéshez, mert nem a Play Áruházból jön.</p>
+    <p class="note">iPhone-od van? <a href="https://github.com/TheRealMagyar/TransTrack/releases/latest">Itt találod, hogyan teheted fel.</a></p>
+  </div>
+  <div class="phones">
+    <img src="kepek/telefon-jarat.webp" alt="Egy vonat adatlapja: késés, sebesség, érkezés, megállók" width="432" height="909" loading="lazy">
+    <img src="kepek/telefon-terkep.webp" alt="A térkép Budapest fölött, sötét módban" width="432" height="909" loading="lazy">
+    <img src="kepek/telefon-utvonal.webp" alt="Útvonalterv Budapest és Győr között" width="432" height="909" loading="lazy">
+  </div>
+</section>
+<footer>
+  <p>A járművek adatai a MÁVPluszból jönnek. A metrók helyét a menetrend adja. A TransTrack nem a MÁV vagy a BKK alkalmazása.</p>
+  <p>Térkép: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://openfreemap.org">OpenFreeMap</a>, © <a href="https://www.openmaptiles.org/">OpenMapTiles</a></p>
+</footer>
+<script type="module" src="nyito.js"></script>
+</body>
+</html>
