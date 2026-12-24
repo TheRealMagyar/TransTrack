@@ -19,3 +19,6 @@ uj-valtozat-*/
 local.properties
 .DS_Store
 node_modules/
+
+# A Raspberry Pi-re készült csomag
+transtrack-pi.tar.gz

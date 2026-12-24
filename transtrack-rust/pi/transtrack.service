@@ -1,0 +1,25 @@
+[Unit]
+Description=TransTrack, élő magyar közlekedéskövető
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/transtrack
+EnvironmentFile=/etc/transtrack.env
+Restart=always
+RestartSec=5
+MemoryMax=512M
+
+# A program saját, jogosultság nélküli felhasználóval fut, és nem írhat a Pi fájljaiba.
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

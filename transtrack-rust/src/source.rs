@@ -47,13 +47,21 @@ static SENT: AtomicU64 = AtomicU64::new(0);
 struct Queue { free_at: Option<tokio::time::Instant> }
 static QUEUE: Mutex<Queue> = Mutex::new(Queue { free_at: None });
 const STEP: Duration = Duration::from_secs(1);
+/// What visitors ask for waits at most this long, so that a crowd cannot hold up the live positions.
+const VISITOR: Duration = Duration::from_secs(8);
+/// The server's own regular requests always get their turn.
+const REGULAR: Duration = Duration::from_secs(3600);
 
 impl Queue {
-    /// Books a place for a request and says when it may go.
-    fn book(&mut self, now: tokio::time::Instant) -> tokio::time::Instant {
+    /// Books a place for a request and says when it may go. None if that is more than `patience` away; then no place is taken.
+    fn book(&mut self, now: tokio::time::Instant, patience: Duration) -> Option<tokio::time::Instant> {
         let next = self.free_at.map_or(now, |f| f.max(now)) + STEP;
+        let turn = next.checked_sub(STEP * 4).map_or(now, |t| t.max(now));
+        if turn - now > patience {
+            return None;
+        }
         self.free_at = Some(next);
-        next.checked_sub(STEP * 4).map_or(now, |t| t.max(now))
+        Some(turn)
     }
 }
 
@@ -68,8 +76,8 @@ struct Answer<T> {
     errors: Vec<Value>,
 }
 
-async fn gql<T: DeserializeOwned>(query: &str, variables: Value, seconds: u64) -> Res<T> {
-    let turn = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).book(tokio::time::Instant::now());
+async fn gql<T: DeserializeOwned>(query: &str, variables: Value, seconds: u64, patience: Duration) -> Res<T> {
+    let turn = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).book(tokio::time::Instant::now(), patience).ok_or_else(|| Failure(503, "Most sokan kérnek adatot egyszerre. Próbáld újra pár másodperc múlva".into()))?;
     tokio::time::sleep_until(turn).await;
     {
         let p = pause();
@@ -127,7 +135,7 @@ pub async fn vehicles() -> Res<Vec<Vehicle>> {
         vehicleId label licensePlate vehicleModel uicCode lat lon heading speed lastUpdated isEstimated
         stopRelationship {{ status stop {{ name }} }} prevOrCurrentStop {{ serviceDay }}
         nextStop {{ serviceDay scheduledArrival realtimeArrival arrivalDelay realtime stop {{ name platformCode }} }} trip {{ {TRIP} }} }} }}");
-    let d: Data = gql(&query, json!({}), 20).await?;
+    let d: Data = gql(&query, json!({}), 20, REGULAR).await?;
     Ok(d.vehicle_positions.unwrap_or_default().into_iter().filter_map(vehicle).collect())
 }
 
@@ -135,7 +143,7 @@ pub async fn notices() -> Res<Vec<Alert>> {
     #[derive(Deserialize)]
     struct Data { alerts: Option<Vec<raw::Alert>> }
     let query = format!("{{ alerts {{ {ALERT} entities {{ __typename ... on Trip {{ gtfsId tripShortName tripHeadsign }} ... on Route {{ shortName }} ... on StopOnRoute {{ route {{ shortName }} }} }} }} }}");
-    let d: Data = gql(&query, json!({}), 20).await?;
+    let d: Data = gql(&query, json!({}), 20, REGULAR).await?;
     Ok(alerts(&d.alerts))
 }
 
@@ -163,7 +171,7 @@ pub async fn trip(id: &str, day: Day) -> Res<TripView> {
     struct Data { trip: Option<raw::Trip> }
     let query = format!("query($id: String!, $day: String!) {{ trip(id: $id) {{ {TRIP} wheelchairAccessible bikesAllowed alerts {{ {ALERT} }} tripGeometry {{ points }}
         occupancy {{ occupancyStatus }} infoServices(language: \"hu\", onlyDisplayable: true) {{ name }} stoptimesForDate(serviceDate: $day) {{ {TIMES} {STOP} }} }} }}");
-    let d: Data = gql(&query, json!({ "id": id, "day": day }), 20).await?;
+    let d: Data = gql(&query, json!({ "id": id, "day": day }), 20, VISITOR).await?;
     let t = d.trip.ok_or(Failure(404, "Ez a járat már nem található".into()))?;
     let stops: Vec<StopTime> = t.stoptimes_for_date.iter().flatten().map(stop_time).collect();
     let mut services: Vec<String> = Vec::new();
@@ -190,7 +198,7 @@ pub struct Found { id: String, name: String, lat: f64, lon: f64, modes: Vec<Mode
 pub async fn search(q: &str) -> Res<Vec<Found>> {
     #[derive(Deserialize)]
     struct Data { stops: Option<Vec<raw::Stop>> }
-    let d: Data = gql("query($q: String!) { stops(name: $q) { gtfsId name lat lon vehicleMode parentStation { gtfsId name } } }", json!({ "q": q }), 20).await?;
+    let d: Data = gql("query($q: String!) { stops(name: $q) { gtfsId name lat lon vehicleMode parentStation { gtfsId name } } }", json!({ "q": q }), 20, VISITOR).await?;
     let mut places: Vec<(Found, Vec<String>)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for s in d.stops.unwrap_or_default() {
@@ -255,7 +263,7 @@ pub async fn board(reference: &str) -> Res<BoardView> {
     }
     let query = format!("query({}) {{ {body} }} fragment Place on Stop {{ name lat lon alerts {{ {ALERT} }}
         stoptimesWithoutPatterns(numberOfDepartures: {each}, timeRange: 21600, omitNonPickups: true, omitCanceled: false) {{ {TIMES} {STOP} trip {{ {TRIP} }} }} }}", head.join(", "));
-    let d: BTreeMap<String, Option<raw::Board>> = gql(&query, Value::Object(vars), 20).await?;
+    let d: BTreeMap<String, Option<raw::Board>> = gql(&query, Value::Object(vars), 20, VISITOR).await?;
     let mut out: Option<BoardView> = None;
     let (mut seen, mut noted) = (HashSet::new(), HashSet::new());
     for place in d.into_values().flatten() {
@@ -300,7 +308,7 @@ async fn itineraries(from: Point, to: Point, at: i64, count: u32, window: Option
         itineraries {{ duration numberOfTransfers legs {{ transitLeg startTime endTime departureDelay arrivalDelay realTime realtimeState headsign distance serviceDate
         from {END} to {END} legGeometry {{ points }} trip {{ {TRIP} }} }} }} }} }}");
     let vars = json!({ "from": format!("from::{},{}", from[0], from[1]), "to": format!("to::{},{}", to[0], to[1]), "date": Day::at(at), "time": local_time(at), "n": count, "w": window });
-    let d: Data = gql(&query, vars, 30).await?;
+    let d: Data = gql(&query, vars, 30, VISITOR).await?;
     let mut seen = HashSet::new();
     Ok(d.plan.and_then(|p| p.itineraries).unwrap_or_default().into_iter()
         .map(|i| Journey { duration: i.duration.unwrap_or(0), transfers: i.number_of_transfers.unwrap_or(0).max(0), legs: i.legs.unwrap_or_default().into_iter().map(leg).collect() })
@@ -336,7 +344,7 @@ pub async fn metro_timetable(day: Day) -> Res<Vec<MetroPattern>> {
     struct Data { routes: Option<Vec<raw::Route>> }
     let query = "query($day: String!) { routes(transportModes: [SUBWAY]) { shortName desc mode color textColor agency { name } patterns { headsign patternGeometry { points } stops { name lat lon }
         tripsForDate(serviceDate: $day) { gtfsId stoptimesForDate(serviceDate: $day) { scheduledArrival scheduledDeparture } } } } }";
-    let d: Data = gql(query, json!({ "day": day }), 60).await?;
+    let d: Data = gql(query, json!({ "day": day }), 60, REGULAR).await?;
     let start = day.start();
     let mut out = Vec::new();
     for mut route in d.routes.unwrap_or_default() {
@@ -365,10 +373,17 @@ mod tests {
     #[test]
     fn bursts_are_spread_out() {
         let (mut q, t) = (Queue { free_at: None }, tokio::time::Instant::now());
-        let waits: Vec<u64> = (0..7).map(|_| (q.book(t) - t).as_secs()).collect();
+        let waits: Vec<u64> = (0..7).map(|_| (q.book(t, REGULAR).unwrap() - t).as_secs()).collect();
         assert_eq!(waits, [0, 0, 0, 0, 1, 2, 3]);
         let later = t + Duration::from_secs(60);
-        assert_eq!(q.book(later), later);
+        assert_eq!(q.book(later, REGULAR), Some(later));
+    }
+
+    #[test]
+    fn a_crowd_is_turned_away_but_the_regular_requests_are_not() {
+        let (mut q, t) = (Queue { free_at: None }, tokio::time::Instant::now());
+        assert_eq!((0..50).filter(|_| q.book(t, VISITOR).is_some()).count(), 12);
+        assert_eq!((q.book(t, REGULAR).unwrap() - t).as_secs(), 9);
     }
 
     #[test]
