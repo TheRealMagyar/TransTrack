@@ -43,7 +43,7 @@ Másik port, elérés telefonról ugyanazon a wifin: [beállítások](docs/fejle
 
 ## Telefonon
 
-Az Android- és az iOS-app önállóan működik, nem kell hozzá futó szerver. Angolul is tud, és internet nélkül a mentett adatokat mutatja. Androidra [innen töltheted le](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.apk), iPhone-ra Xcode-dal, Macről telepíthető. A telepítés és a fordítás lépései: [transtrack-mobile/README.md](transtrack-mobile/README.md).
+Az Android- és az iOS-app önállóan működik, nem kell hozzá futó szerver. Angolul is tud, és internet nélkül a mentett adatokat mutatja. Androidra [innen töltheted le](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.apk), iPhone-ra [itt a fájl](https://github.com/TheRealMagyar/TransTrack/releases/latest/download/TransTrack.ipa), amelyet a saját Apple-fiókoddal kell aláírnod. A telepítés és a fordítás lépései: [transtrack-mobile/README.md](transtrack-mobile/README.md).
 
 ![Az Android-app: térkép, járműlista, adatlap, fókusz és 3D](docs/kepek/android-1.jpg)
 
